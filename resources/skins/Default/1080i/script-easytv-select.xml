@@ -24,7 +24,6 @@
 -->
 <window>
     <zorder>1</zorder>
-    <defaultcontrol always="true">100</defaultcontrol>
 
     <controls>
         <!-- Dim overlay -->

@@ -14,7 +14,6 @@
         655 - Fixedlist control (poster filmstrip)
 -->
 <window>
-    <defaultcontrol>655</defaultcontrol>
     <visible>!System.ScreenSaverActive</visible>
 
     <controls>
