@@ -71,7 +71,6 @@ import random
 import time
 from dataclasses import dataclass, field
 from typing import (
-    TYPE_CHECKING,
     Any,
     Callable,
     Dict,
@@ -182,6 +181,7 @@ from resources.lib.service.settings import (
     validate_show_selections,
 )
 from resources.lib.utils import (
+    StructuredLogger,
     get_bool_setting,
     get_ignore_percent_at_end,
     get_ignore_seconds_at_start,
@@ -195,10 +195,6 @@ from resources.lib.utils import (
     runtime_converter,
     service_heartbeat,
 )
-
-if TYPE_CHECKING:
-    from resources.lib.utils import StructuredLogger
-
 
 # =============================================================================
 # Icon Persistence
@@ -2153,6 +2149,8 @@ class ServiceDaemon:
             shows_with_next_episodes=self._state.shows_with_next_episodes,
         )
         
+        StructuredLogger.set_debug_enabled(self._settings.keep_logs)
+
         # Re-initialize storage if sync setting was just enabled
         if sync_changed and new_sync_enabled:
             self._initialize_storage()

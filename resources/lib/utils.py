@@ -259,6 +259,26 @@ class StructuredLogger:
                 cls._init_log_file()
     
     @classmethod
+    def set_debug_enabled(cls, enabled: bool) -> None:
+        """
+        Apply the debug logging setting to a running process.
+
+        initialize() only opens the log file the first time it runs, so the
+        long-running service would otherwise keep the choice it started with
+        until Kodi restarts.
+        """
+        with cls._lock:
+            cls._debug_enabled = enabled
+            if enabled and cls._log_file is None:
+                cls._init_log_file()
+            elif not enabled and cls._log_file is not None:
+                try:
+                    cls._log_file.close()
+                except (OSError, IOError):
+                    pass
+                cls._log_file = None
+
+    @classmethod
     def _init_log_file(cls) -> None:
         """Initialize log file with rotation. Must be called with lock held."""
         try:

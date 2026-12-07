@@ -250,7 +250,7 @@ An episode title, show title, plot, genre or file path in EasyTV shows the repla
 
 **Find the affected item:**
 1. Enable debug logging: **Settings → Advanced → Debugging**, then enable **Enable debug logging**
-2. Restart Kodi (the EasyTV service reads the debug setting only when it starts, and it reads your whole TV library at startup)
+2. Restart Kodi (EasyTV reads your whole TV library when it starts, so a restart makes it read every title again with logging on)
 3. Search `easytv.log` for `jsonrpc.invalid_utf8` (locations are in [Log File Locations](#log-file-locations))
 
 Each line names the field (`field=`), the item's ids (`episodeid=` for an episode, `tvshowid=` for the show) and its title (`item=`). The ids only appear when the library response includes them. For example:
@@ -275,10 +275,12 @@ For diagnosing complex issues, enable detailed logging.
 
 ### Enabling Logs
 
-1. Go to **Settings → Advanced → Debugging**
+1. Go to **Settings → Advanced → Debugging**. The Debugging group is hidden at the **Basic** and **Standard** settings levels; switch the level button at the bottom left of the settings dialog to **Advanced** or **Expert** first.
 2. Enable **Enable debug logging**
 3. Reproduce the issue
 4. Check the log file
+
+The setting takes effect as soon as you close the settings dialog; Kodi does not need a restart. Turning it off stops writing to `easytv.log` but keeps the file.
 
 ### Log File Locations
 
@@ -294,20 +296,19 @@ For diagnosing complex issues, enable detailed logging.
 
 | Level | Content | Where it lands |
 |-------|---------|----------------|
-| **ERROR** | Operation failures, exceptions | Kodi log + `easytv.log` |
-| **WARNING** | Recoverable issues | Kodi log + `easytv.log` |
-| **INFO** | Lifecycle events (service start, scans, playback) | Kodi log + `easytv.log` |
+| **ERROR** | Operation failures, exceptions | Kodi log, and `easytv.log` when debug logging is enabled |
+| **WARNING** | Recoverable issues | Kodi log, and `easytv.log` when debug logging is enabled |
+| **INFO** | Lifecycle events (service start, scans, playback) | Kodi log, and `easytv.log` when debug logging is enabled |
 | **DEBUG** | Detailed diagnostics | `easytv.log` only, and only when debug logging is enabled |
 
 ### Log Format
 
 ```
-2026-04-12 12:34:56 [EasyTV.daemon] INFO: Service started, version=1.5.2
-2026-04-12 12:34:57 [EasyTV.data] DEBUG: Fetching shows, count=47
-2026-04-12 12:34:58 [EasyTV.playback] INFO: Playlist created, items=5
+2026-12-06 09:38:45.456 [DEBUG] [EasyTV.service] Reshuffling random order shows
+2026-12-06 09:38:50.026 [INFO ] [EasyTV.service] Refreshing show after unwatched | event=library.refresh_unwatched, show_id=157, episode_id=1714
 ```
 
-Each line includes a timestamp, the module name (e.g. `daemon`, `data`, `playback`, `ui`), the level, and a message with structured key=value context.
+Each line includes a timestamp, the level, the module name (e.g. `service`, `data`, `playback`, `ui`), and a message followed by structured key=value context after the `|`.
 
 ### What to Look For
 
