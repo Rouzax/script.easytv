@@ -469,6 +469,27 @@ def build_show_details_query(tvshowid: int) -> Dict[str, Any]:
     }
 
 
+def build_show_art_query(tvshowid: int) -> Dict[str, Any]:
+    """
+    Get the artwork of one TV show.
+
+    Args:
+        tvshowid: The Kodi TV show ID.
+
+    Returns:
+        Query whose result holds tvshowdetails.art (poster, fanart, ...).
+    """
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "VideoLibrary.GetTVShowDetails",
+        "params": {
+            "tvshowid": tvshowid,
+            "properties": ["art"]
+        }
+    }
+
+
 def build_shows_art_query() -> Dict[str, Any]:
     """
     Get art for all TV shows.

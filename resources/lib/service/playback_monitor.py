@@ -55,6 +55,7 @@ from resources.lib.data.queries import (
     get_playing_item_query,
 )
 from resources.lib.data.shows import (
+    get_show_poster,
     parse_season_episode_string,
     resolve_istream_episode,
 )
@@ -453,10 +454,7 @@ class PlaybackMonitor(xbmc.Player):
             addon_path = ensure_generated(source_addon_id or source_addon.getAddonInfo('id'))
             heading = source_addon.getAddonInfo('name')
 
-            # Get show poster
-            poster = self._window.getProperty(
-                "EasyTV.%s.Art(tvshow.poster)" % show_id
-            )
+            poster = get_show_poster(show_id)
 
             # Two-line message:
             #   [B]Showtitle SxxEyy[/B]
@@ -823,13 +821,9 @@ class PlaybackMonitor(xbmc.Player):
         from resources.lib.ui.skin_fonts import ensure_generated
         addon_path = ensure_generated(addon_id)
 
-        # Get show poster from cached window property
-        # Use ended_showid (captured before sleep) to avoid reading the NEW episode's show
-        poster = ''
-        if ended_showid:
-            poster = self._window.getProperty(
-                "EasyTV.%s.Art(tvshow.poster)" % ended_showid
-            )
+        # ended_showid was captured before the sleep, so this is the poster of
+        # the show that ended, not of the episode that may have started since.
+        poster = get_show_poster(ended_showid)
 
         dlg = CountdownDialog(
             'script-easytv-nextepisode.xml', addon_path, 'Default',

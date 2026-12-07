@@ -48,6 +48,7 @@ from resources.lib.constants import (
 from resources.lib.data.queries import (
     build_episode_details_query,
     build_playlist_get_items_query,
+    build_show_art_query,
     build_show_details_query,
     build_show_episodes_query,
     get_all_shows_query,
@@ -1193,3 +1194,29 @@ def filter_shows_by_duration(
     )
     
     return filtered
+
+
+def get_show_poster(tvshowid: Union[int, str, None]) -> str:
+    """The show's poster path for a dialog, or "" when it has none.
+
+    Browse fills the EasyTV.<id>.Art(tvshow.poster) properties for the whole
+    library, but only once it has been opened in this Kodi session; the
+    service never does. A session that goes straight to playback would show
+    the next-episode and missed-episode prompts without a poster, so a missing
+    property is looked up for this one show and cached in the same place.
+    """
+    try:
+        show_id = int(tvshowid or 0)
+    except (TypeError, ValueError):
+        return ""
+    if show_id <= 0:
+        return ""
+    prop = "EasyTV.%d.Art(tvshow.poster)" % show_id
+    poster = WINDOW.getProperty(prop)
+    if poster:
+        return poster
+    result = json_query(build_show_art_query(show_id), True)
+    poster = result.get("tvshowdetails", {}).get("art", {}).get("poster", "")
+    if poster:
+        WINDOW.setProperty(prop, poster)
+    return poster
