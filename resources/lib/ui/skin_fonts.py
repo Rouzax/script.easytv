@@ -33,12 +33,14 @@ Logging:
 from __future__ import annotations
 
 import glob
+import hashlib
 import os
 import re
 import shutil
 import time
 import xml.etree.ElementTree as ET
-from typing import Dict, Iterable, List, Optional, Tuple
+from collections import Counter
+from typing import Dict, Iterable, List, Mapping, NamedTuple, Optional, Tuple
 
 import xbmc
 import xbmcaddon
@@ -67,6 +69,26 @@ _MAX_FONT_XML_BYTES = 512 * 1024
 _PARAM_RE = re.compile(r"\$PARAM\[([A-Za-z0-9_]+)\]")
 _MAX_INCLUDE_DEPTH = 8
 _UNRESOLVED = "\x00"  # sentinel: a $PARAM key absent from scope
+
+class SkinFont(NamedTuple):
+    """One font of the active fontset: its size, and the file and <style> that
+    decide its family, weight and case."""
+
+    size: int
+    filename: str = ""
+    style: str = ""
+
+
+def _skin_font(size_text: Optional[str], filename: Optional[str],
+               style: Optional[str]) -> Optional[SkinFont]:
+    try:
+        size = int((size_text or "").strip())
+    except ValueError:
+        return None
+    if size <= 0:
+        return None
+    return SkinFont(size, (filename or "").strip(), (style or "").strip())
+
 
 # Anchor font names used in the dialog XML, keyed to their Estuary sizes (the
 # target sizes we designed against).
@@ -121,8 +143,8 @@ def build_include_table(xml_texts: Iterable[str]) -> Dict[str, "ET.Element"]:
 
 
 def _expand_include(name: str, includes: Dict[str, "ET.Element"],
-                    overrides: Dict[str, str], depth: int) -> Dict[str, int]:
-    """Expand include `name` into {font_name: size}, resolving $PARAM against the
+                    overrides: Dict[str, str], depth: int) -> Dict[str, SkinFont]:
+    """Expand include `name` into {font_name: SkinFont}, resolving $PARAM against the
     param scope (the include's <param> defaults, overridden by `overrides`).
     Bounded and bail-safe: an unknown name, depth past _MAX_INCLUDE_DEPTH, a
     conditional include, or an unresolvable/non-integer size omits that font (or
@@ -147,7 +169,7 @@ def _expand_include(name: str, includes: Dict[str, "ET.Element"],
 
     definition = defn.find("definition")
     body = definition if definition is not None else defn
-    result: Dict[str, int] = {}
+    result: Dict[str, SkinFont] = {}
     for child in body:
         if child.tag == "font":
             name_el = child.find("name")
@@ -158,12 +180,15 @@ def _expand_include(name: str, includes: Dict[str, "ET.Element"],
             fsize = _resolve_params((size_el.text or "").strip(), scope)
             if fname is None or fsize is None:
                 continue
-            try:
-                size = int(fsize)
-            except ValueError:
-                continue
-            if fname and size > 0 and _VALID_FONT_NAME.match(fname):
-                result[fname] = size
+            # An unresolvable file or style only weakens the match; the size
+            # still holds.
+            font = _skin_font(
+                fsize,
+                _resolve_params(child.findtext("filename"), scope),
+                _resolve_params(child.findtext("style"), scope),
+            )
+            if fname and font is not None and _VALID_FONT_NAME.match(fname):
+                result[fname] = font
         elif child.tag == "include":
             if child.get("condition"):
                 continue
@@ -177,14 +202,14 @@ def _expand_include(name: str, includes: Dict[str, "ET.Element"],
                     continue
                 rv = _resolve_params(p.text or "", scope)
                 sub_over[pn] = rv if rv is not None else (p.text or "")
-            for fn, sz in _expand_include(sub, includes, sub_over, depth + 1).items():
-                result.setdefault(fn, sz)
+            for fn, font in _expand_include(sub, includes, sub_over, depth + 1).items():
+                result.setdefault(fn, font)
     return result
 
 
 def parse_fontset(font_xml_text: str, fontset_id: str = "Default",
-                  includes: Optional[Dict[str, "ET.Element"]] = None) -> Dict[str, int]:
-    """Parse a skin Font.xml into {font_name: size} for the given fontset.
+                  includes: Optional[Dict[str, "ET.Element"]] = None) -> Dict[str, SkinFont]:
+    """Parse a skin Font.xml into {font_name: SkinFont} for the given fontset.
 
     Falls back to the first fontset if `fontset_id` is absent. Fonts without a
     positive integer size are skipped. Returns {} on any parse error.
@@ -224,19 +249,16 @@ def parse_fontset(font_xml_text: str, fontset_id: str = "Default",
         chosen = fontsets[0]
     if chosen is None:
         return {}
-    result: Dict[str, int] = {}
-    for font in chosen.findall("font"):
-        name_el = font.find("name")
-        size_el = font.find("size")
+    result: Dict[str, SkinFont] = {}
+    for el in chosen.findall("font"):
+        name_el = el.find("name")
+        size_el = el.find("size")
         if name_el is None or size_el is None:
             continue
         name = (name_el.text or "").strip()
-        try:
-            size = int((size_el.text or "").strip())
-        except ValueError:
-            continue
-        if name and size > 0 and _VALID_FONT_NAME.match(name):
-            result[name] = size
+        font = _skin_font(size_el.text, el.findtext("filename"), el.findtext("style"))
+        if name and font is not None and _VALID_FONT_NAME.match(name):
+            result[name] = font
     if includes:
         for inc in chosen.findall("include"):
             if inc.get("condition"):
@@ -250,8 +272,8 @@ def parse_fontset(font_xml_text: str, fontset_id: str = "Default",
                 if not pn:
                     continue
                 overrides[pn] = p.text or ""
-            for fname, size in _expand_include(sub, includes, overrides, 0).items():
-                result.setdefault(fname, size)   # inline fonts take precedence
+            for fname, font in _expand_include(sub, includes, overrides, 0).items():
+                result.setdefault(fname, font)   # inline fonts take precedence
     return result
 
 
@@ -273,18 +295,83 @@ def _is_text_font(name: str) -> bool:
     return not any(hint in low for hint in _SPECIAL_FONT_HINTS)
 
 
-def build_font_map(skin_fonts: Dict[str, int],
+# A Kodi <style> that rewrites the text's case: a heading mapped onto one
+# shouts, so such a font is only taken when the skin has nothing else.
+_CASE_STYLES = frozenset({"uppercase", "lowercase", "capitalize"})
+
+# Weight and style words at the end of a font file's stem ("Roboto-Bold",
+# "NotoSans_Regular"). Width words such as Condensed stay: a condensed face is
+# a family of its own.
+_FACE_SUFFIX = re.compile(
+    r"[-_ ]?(?:extra|semi|demi|ultra)?(?:bold|black|heavy|regular|medium|light|thin|book|italic|oblique)$",
+    re.IGNORECASE,
+)
+
+# How many pixels of size difference a better-suited face is worth. With these,
+# the skin's own bold face 4 px off beats a size-exact regular face or another
+# family's font (Arctic: Zephyr Martian on OSMC: a 40 px heading takes its
+# MediumBold at 36, not OSMC's NotoSans at 38), while a face 15 px off still
+# loses to a regular one at the right size.
+_WRONG_WEIGHT_PX = 8
+_OTHER_FAMILY_PX = 12
+
+
+def _stem(filename: str) -> str:
+    return os.path.splitext(os.path.basename(filename.replace("\\", "/")))[0].lower()
+
+
+def _family(filename: str) -> str:
+    """The font file's family: its stem without weight and style words,
+    lowercased. "" when the skin names no file."""
+    stem = _stem(filename)
+    while True:
+        shorter = _FACE_SUFFIX.sub("", stem)
+        if shorter == stem:
+            return stem
+        stem = shorter
+
+
+def _face(font: SkinFont) -> str:
+    """The face's weight, "bold", "light" or "regular", from
+    <style>bold</style> or the file name; an italic face counts as "italic",
+    wrong for every anchor."""
+    tokens = set(font.style.lower().split())
+    stem = _stem(font.filename)
+    if "italic" in tokens or "italic" in stem or "oblique" in stem:
+        return "italic"
+    if "bold" in tokens or any(word in stem for word in ("bold", "black", "heavy")):
+        return "bold"
+    if "light" in stem or "thin" in stem:
+        return "light"
+    return "regular"
+
+
+def _main_family(fonts: Mapping[str, SkinFont]) -> str:
+    """The family most of the skin's fonts use: its text face. Add-ons such as
+    OSMC's inject fonts of their own into every skin's Font.xml, and those must
+    not stand in for it."""
+    families = Counter(_family(font.filename) for font in fonts.values() if font.filename)
+    return families.most_common(1)[0][0] if families else ""
+
+
+def build_font_map(skin_fonts: Mapping[str, SkinFont],
                    anchors: Dict[str, int] = ANCHOR_SIZES) -> Dict[str, str]:
-    """Map each anchor font name to the skin's nearest-size TEXT font.
+    """Map each anchor font name to the skin font that best stands in for it.
 
     If the skin defines the anchor name itself, it maps to itself. Special-
     purpose fonts (symbol/icon/flag/weather/etc., by name) are excluded from the
     candidate pool so text never gets mapped onto a glyph face. If the skin
     provides no usable text font, an anchor maps to itself (identity), so the
     shipped name is kept and Kodi's own font13 fallback applies.
+
+    Among the rest, a font that changes the text's case comes last; then the
+    nearest size wins, counting a wrong weight and a family other than the
+    skin's main one as extra pixels of difference (_WRONG_WEIGHT_PX,
+    _OTHER_FAMILY_PX).
     """
     font_map: Dict[str, str] = {}
-    candidates = {n: s for n, s in skin_fonts.items() if _is_text_font(n)}
+    candidates = {n: f for n, f in skin_fonts.items() if _is_text_font(n)}
+    main = _main_family(candidates)
     for anchor, target in anchors.items():
         if anchor in skin_fonts:
             font_map[anchor] = anchor
@@ -292,11 +379,25 @@ def build_font_map(skin_fonts: Dict[str, int],
         if not candidates:
             font_map[anchor] = anchor
             continue
-        # Nearest by absolute size difference; ties break to the smaller size
-        # then the name, for determinism.
-        best = min(candidates.items(),
-                   key=lambda kv: (abs(kv[1] - target), kv[1], kv[0]))
-        font_map[anchor] = best[0]
+        # Estuary draws the font*_title anchors bold (<style>bold</style>) and
+        # the rest regular, so a substitute should have the same weight. The
+        # suffix decides, not ANCHOR_SIZES, so a caller's own anchors keep it.
+        wanted = "bold" if anchor.endswith("_title") else "regular"
+
+        def rank(item: Tuple[str, SkinFont], target: int = target,
+                 wanted: str = wanted) -> Tuple[bool, int, int, str]:
+            name, font = item
+            penalty = abs(font.size - target)
+            if _face(font) != wanted:
+                penalty += _WRONG_WEIGHT_PX
+            family = _family(font.filename)
+            if main and family and family != main:
+                penalty += _OTHER_FAMILY_PX
+            recased = bool(_CASE_STYLES & set(font.style.lower().split()))
+            # Ties break to the smaller size, then the name, for determinism.
+            return recased, penalty, font.size, name
+
+        font_map[anchor] = min(candidates.items(), key=rank)[0]
     return font_map
 
 
@@ -310,15 +411,23 @@ def substitute_fonts(xml_text: str, font_map: Dict[str, str]) -> str:
     return out
 
 
+# Raise when build_font_map would choose differently for the same Font.xml.
+_MAPPING_REVISION = 2
+
+
 def cache_key(skin_id: str, skin_version: str, fontset: str,
-              addon_version: str, font_mtime: int) -> str:
+              addon_version: str, font_mtime: int, shipped: str = "") -> str:
     """Stable identity for a generated set (invalidates on any component change).
 
     Includes the skin Font.xml mtime so a hand-edited or forked skin font file
-    invalidates the cache without a per-open full content hash (TRADEOFF-1).
+    invalidates the cache without a per-open full content hash (TRADEOFF-1), a
+    digest of the shipped windows so a window added or changed without a
+    version bump is not served from a set built before it, and
+    _MAPPING_REVISION so a set built by an older build_font_map is redone.
     """
-    return "%s@%s|%s|addon@%s|font@%d" % (
-        skin_id, skin_version, fontset, addon_version, font_mtime)
+    return "%s@%s|%s|addon@%s|font@%d|ship@%s|map@%d" % (
+        skin_id, skin_version, fontset, addon_version, font_mtime, shipped,
+        _MAPPING_REVISION)
 
 
 _RES_REL = os.path.join("resources", "skins", "Default")
@@ -333,6 +442,27 @@ _MARKER = ".built-for"
 # "." and ".." are still rejected explicitly below as defense in depth.
 _VALID_ID = re.compile(r"^[A-Za-z0-9_.()-]+\Z")
 _LOCK_STALE_SECS = 30
+
+
+def _shipped_digest(shipped_path: str) -> str:
+    """A short digest of the shipped window XML and the names of the shipped
+    media.
+
+    The window files are a few KB, and this runs only on the expensive probe
+    (a memo miss), so reading them is cheap next to the skin directory scan
+    beside it.
+    """
+    digest = hashlib.sha256()
+    xml_dir = os.path.join(shipped_path, _XML_DIR)
+    for name in sorted(os.listdir(xml_dir)):
+        if name.endswith(".xml"):
+            digest.update(name.encode())
+            with open(os.path.join(xml_dir, name), "rb") as fh:
+                digest.update(fh.read())
+    for root, _dirs, files in sorted(os.walk(os.path.join(shipped_path, _MEDIA_DIR))):
+        for name in sorted(files):
+            digest.update(os.path.relpath(os.path.join(root, name), shipped_path).encode())
+    return digest.hexdigest()[:16]
 
 
 def _safe_shipped(addon_id: str) -> str:
@@ -600,7 +730,8 @@ def _compute_generated_path(addon_id: str, skin_id: str) -> str:
         pass
     font_mtime = int(max(mtimes))
     key = cache_key(skin_id, skin_version, fontset,
-                    addon.getAddonInfo('version'), font_mtime)
+                    addon.getAddonInfo('version'), font_mtime,
+                    _shipped_digest(shipped))
 
     out_base = xbmcvfs.translatePath(
         "special://profile/addon_data/%s/skingen" % addon_id)
