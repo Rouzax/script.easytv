@@ -84,7 +84,6 @@ If you marked a show for random order and it never appears, this mismatch is the
 
 When a random-order show appears in the episode list:
 - The displayed episode is random (not necessarily the "next" one)
-- Each time you refresh, it may show a different episode
 - Clicking plays that random episode
 
 ### In Random Playlist
@@ -92,6 +91,16 @@ When a random-order show appears in the episode list:
 When a random-order show is picked for the playlist:
 - A random unwatched episode is selected
 - Not the sequential "next" episode
+
+### When the Random Episode Changes
+
+Each random-order show has one current pick, and EasyTV keeps it until something moves it on:
+
+- **You watch it.** Once that episode counts as watched, EasyTV picks a new random unwatched episode.
+- **It is no longer available.** If the episode was marked watched elsewhere (in Kodi, or on another device that shares your library) or removed from the library, EasyTV picks a new one at its next library refresh.
+- **EasyTV reshuffles.** Playing an episode from Browse Mode, closing Browse Mode, and starting a Random Playlist each reshuffle every random-order show, so the next visit shows new picks.
+
+Restarting Kodi, a library scan, or changing other settings does **not** change the pick. EasyTV saves the current picks in `random_picks.json` in its add-on data folder, so the same episode is waiting after a restart.
 
 ### Episode Pool
 
