@@ -17,11 +17,15 @@ Logging:
     Events:
         - service.start (INFO): Service has started
         - service.stop (INFO): Service has stopped
+        - service.crash (ERROR): The service failed; its running status is
+          cleared so the UI offers to restart it
 """
 
 import xbmc
 import xbmcaddon
+import xbmcgui
 
+from resources.lib.constants import KODI_HOME_WINDOW_ID, PROP_SERVICE_RUNNING
 from resources.lib.service.daemon import ServiceDaemon
 from resources.lib.utils import StructuredLogger, get_logger, parse_version
 
@@ -82,6 +86,11 @@ def main() -> None:
     except SystemExit:
         pass
     except Exception:
+        # The UI treats 'starting' as "wait" and never offers the restart
+        # prompt, so a status left behind by a crash would block EasyTV until
+        # Kodi restarts. Cleared, the next launch finds no service and offers
+        # to start it again.
+        xbmcgui.Window(KODI_HOME_WINDOW_ID).clearProperty(PROP_SERVICE_RUNNING)
         try:
             log = get_logger('service')
             log.exception("Unhandled error in EasyTV service", event="service.crash")
