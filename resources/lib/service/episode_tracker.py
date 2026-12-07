@@ -40,7 +40,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
 import xbmcgui
 
-from resources.lib.constants import PERCENT_MULTIPLIER
+from resources.lib.constants import PERCENT_MULTIPLIER, PROPERTY_PREFIX
 from resources.lib.data.queries import build_episode_details_query
 from resources.lib.data.storage import get_storage
 from resources.lib.utils import (
@@ -109,9 +109,6 @@ EPISODE_PROPERTIES = [
 
 # Temporary show ID used for staging next episode data
 TEMP_SHOW_ID = "temp"
-
-# Property prefix for EasyTV window properties
-PROPERTY_PREFIX = "EasyTV"
 
 
 # =============================================================================
@@ -210,6 +207,7 @@ class EpisodeTracker:
         is_skipped: bool = False,
         quiet: bool = False,
         ep_data: Optional[Dict[str, Any]] = None,
+        write_through: bool = True,
     ) -> None:
         """
         Cache episode data in window properties.
@@ -232,6 +230,8 @@ class EpisodeTracker:
                      If provided, skips the Kodi query for episode details.
                      Expected keys: episode, season, resume, art, title,
                      showtitle, file, firstaired, plot, episodeid.
+            write_through: If False, only this box's window properties are
+                     updated and nothing is written to shared storage.
         """
         # Normalize show ID
         try:
@@ -319,7 +319,8 @@ class EpisodeTracker:
         
         # Write-through to shared storage (multi-instance sync)
         # Only for non-temp show IDs - temp is staging data that doesn't need persistence
-        if normalized_show_id != TEMP_SHOW_ID and isinstance(normalized_show_id, int):
+        if (write_through and normalized_show_id != TEMP_SHOW_ID
+                and isinstance(normalized_show_id, int)):
             try:
                 storage = get_storage()
                 # Get show_year from window property (set during bulk refresh)

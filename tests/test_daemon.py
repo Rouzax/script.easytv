@@ -127,3 +127,88 @@ class TestProducerDropAndDelete:
 
         remove.assert_any_call(11)
         storage.db.delete_show_tracking.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# TestRandomOrderKeepsPick
+# ---------------------------------------------------------------------------
+
+SHOW = 5
+
+
+def _eps(ids, watched=()):
+    """Episodes 1..n of one show; ids in ``watched`` have been played."""
+    return [
+        {
+            "episodeid": ep_id, "tvshowid": SHOW, "season": 1, "episode": n,
+            "playcount": 1 if ep_id in watched else 0,
+            "file": f"/tv/show/s01e{n:02d}.mkv", "showtitle": "Show",
+        }
+        for n, ep_id in enumerate(ids, start=1)
+    ]
+
+
+class TestRandomOrderKeepsPick:
+    """A random-order show keeps its pick until that episode is watched."""
+
+    def _run(self, mocker, make_daemon, episodes, picks, bulk, random_order=(SHOW,),
+             local_picks=None):
+        d = make_daemon(tracked=[SHOW], random_order=list(random_order))
+
+        def fake_query(query, *_args):
+            if query.get("method") == "VideoLibrary.GetTVShows":
+                return {"tvshows": [{"tvshowid": SHOW, "year": 0}]}
+            return {"episodes": episodes}
+
+        mocker.patch("resources.lib.service.daemon.json_query", side_effect=fake_query)
+        mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
+                     return_value={SHOW})
+        mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=False)
+        # Post-loop cache work of the bulk path is not under test here.
+        for name in ("load_duration_cache", "load_streamdetails_cache"):
+            mocker.patch(f"resources.lib.service.daemon.{name}", return_value={})
+        for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
+            mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
+        local = mocker.patch("resources.lib.service.daemon.read_local_picks",
+                             return_value=local_picks or {})
+        # A re-pick is deterministic and never lands on the kept episode first.
+        mocker.patch("resources.lib.service.daemon.random.shuffle",
+                     side_effect=lambda deck: deck.reverse())
+        storage = mocker.MagicMock()
+        storage.get_current_picks.return_value = picks
+        mocker.patch("resources.lib.service.daemon.get_storage", return_value=storage)
+
+        d.refresh_show_episodes(showids=[SHOW], bulk=bulk)
+        call = d._episode_tracker.cache_next_episode.call_args
+        return d, storage, local, call
+
+    @pytest.mark.parametrize("bulk", [True, False])
+    def test_keeps_current_pick_while_unwatched(self, mocker, make_daemon, bulk):
+        _, _, _, call = self._run(mocker, make_daemon, _eps([101, 102, 103, 104]),
+                                  picks={SHOW: 102}, bulk=bulk)
+        assert call.args[0] == 102
+        assert call.kwargs.get("write_through", True) is True
+
+    def test_new_pick_when_kept_episode_was_watched(self, mocker, make_daemon):
+        _, _, _, call = self._run(mocker, make_daemon,
+                                  _eps([101, 102, 103, 104], watched={102}),
+                                  picks={SHOW: 102}, bulk=False)
+        assert call.args[0] != 102
+
+    def test_new_pick_when_there_is_no_current_pick(self, mocker, make_daemon):
+        _, _, _, call = self._run(mocker, make_daemon, _eps([101, 102, 103, 104]),
+                                  picks={}, bulk=False)
+        assert call.args[0] == 104  # first of the (reversed) shuffled deck
+
+    def test_read_failure_keeps_local_pick_and_skips_write_through(self, mocker, make_daemon):
+        _, _, local, call = self._run(mocker, make_daemon, _eps([101, 102, 103, 104]),
+                                      picks=None, bulk=False, local_picks={SHOW: 103})
+        local.assert_called_once_with([SHOW])
+        assert call.args[0] == 103
+        assert call.kwargs["write_through"] is False
+
+    def test_sequential_shows_do_not_read_picks(self, mocker, make_daemon):
+        _, storage, _, call = self._run(mocker, make_daemon, _eps([101, 102, 103]),
+                                        picks={SHOW: 102}, bulk=False, random_order=())
+        storage.get_current_picks.assert_not_called()
+        assert call.args[0] == 101

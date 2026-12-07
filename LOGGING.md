@@ -494,6 +494,7 @@ Each random-order show keeps its current pick until that episode is watched or t
 | `random_picks.load_error` | WARNING | `random_picks.json` could not be read; the service starts without saved picks and makes new ones. Fields: `error` |
 | `random_picks.save` | DEBUG | The picks changed and were written. Fields: `count` |
 | `random_picks.save_error` | WARNING | The picks could not be written; the previous file is left in place. Fields: `error` |
+| `random_pick.refresh` | DEBUG | One refresh's random-order picks: `kept` (pick still unwatched), `repicked` (watched, gone, or none yet), `read_failed` (the shared rows could not be read, so local picks were kept and none were written through) |
 
 ---
 
