@@ -45,6 +45,7 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
+from resources.lib import ui
 from resources.lib.constants import (
     ACTION_CONTEXT_MENU,
     ACTION_NAV_BACK,
@@ -238,6 +239,7 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
 
         # Call parent init
         super().__init__(*args, **kwargs)
+        ui.publish_theme()
         
         # Instance state
         self._selected_show: Optional[Union[int, list]] = None
@@ -263,9 +265,6 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
         Called by Kodi when the window is shown. Sets up the list control
         and populates it with show data.
         """
-        # Set theme color properties for skin XML
-        from resources.lib.ui import apply_theme
-        apply_theme(self)
 
         # Set addon name for skin heading (shows clone name for clones)
         self.setProperty('EasyTV.AddonName', xbmcaddon.Addon().getAddonInfo('name'))
@@ -536,8 +535,7 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
             or action.getButtonCode() == 0xF054
         ):
             self._theme_index = (self._theme_index + 1) % len(THEME_COLORS)
-            for prop, value in THEME_COLORS[str(self._theme_index)].items():
-                self.setProperty(prop, value)
+            ui.publish_colors(THEME_COLORS[str(self._theme_index)])
             xbmcgui.Dialog().notification(
                 "Theme", THEME_NAMES[self._theme_index], time=1500)
 

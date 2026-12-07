@@ -42,6 +42,7 @@ import xbmc
 import xbmcgui
 import xbmcvfs
 
+from resources.lib import ui
 from resources.lib.constants import (
     ACTION_NAV_BACK,
     ACTION_PREVIOUS_MENU,
@@ -301,6 +302,7 @@ class CountdownDialog(xbmcgui.WindowXMLDialog):
         self._log = kwargs.pop('logger', None) or _get_log()
 
         super().__init__(*args, **kwargs)
+        ui.publish_theme(self._addon_id)
 
         # State tracking
         self._closed = False
@@ -309,9 +311,6 @@ class CountdownDialog(xbmcgui.WindowXMLDialog):
 
     def onInit(self) -> None:
         """Initialize dialog controls, set labels, and start countdown."""
-        # Set theme color properties for skin XML (uses source addon for clones)
-        from resources.lib.ui import apply_theme
-        apply_theme(self, addon_id=self._addon_id)
 
         # Get theme colors for button styling ($INFO doesn't resolve in
         # WindowXMLDialog focusedcolor, so we set it via Python)
@@ -457,13 +456,11 @@ class ConfirmDialog(xbmcgui.WindowXMLDialog):
         self._no_label = kwargs.pop('no_label', '')
         self._addon_id: Optional[str] = kwargs.pop('addon_id', None)
         super().__init__(*args, **kwargs)
+        ui.publish_theme(self._addon_id)
         self._result = False
 
     def onInit(self) -> None:
         """Initialize dialog controls and set labels."""
-        from resources.lib.ui import apply_theme
-        apply_theme(self, addon_id=self._addon_id)
-
         import xbmcaddon
         addon = xbmcaddon.Addon(self._addon_id) if self._addon_id else xbmcaddon.Addon()
         theme = addon.getSetting(SETTING_THEME) or '0'
@@ -577,15 +574,13 @@ class SelectDialog(xbmcgui.WindowXMLDialog):
         self._preselected_index: Optional[int] = kwargs.pop(
             'preselected_index', None)
         super().__init__(*args, **kwargs)
+        ui.publish_theme(self._addon_id)
         self._result = -1
         self.selected: List[int] = []
         self.cancelled = False
 
     def onInit(self) -> None:
         """Initialize dialog controls and populate the list."""
-        from resources.lib.ui import apply_theme
-        apply_theme(self, addon_id=self._addon_id)
-
         cast(xbmcgui.ControlLabel, self.getControl(SELECT_HEADING)).setLabel(
             self._heading)
 
@@ -736,6 +731,7 @@ class ShowSelectorDialog(xbmcgui.WindowXMLDialog):
         self._addon_id: Optional[str] = kwargs.pop('addon_id', None)
         self._log = kwargs.pop('logger', None) or _get_log()
         super().__init__(*args, **kwargs)
+        ui.publish_theme(self._addon_id)
 
         # Track selection by show_id
         self._selected = {
@@ -750,9 +746,6 @@ class ShowSelectorDialog(xbmcgui.WindowXMLDialog):
 
     def onInit(self) -> None:
         """Initialize dialog controls and populate the list."""
-        from resources.lib.ui import apply_theme
-        apply_theme(self, addon_id=self._addon_id)
-
         import xbmcaddon
         addon = xbmcaddon.Addon(self._addon_id) if self._addon_id else xbmcaddon.Addon()
         theme = addon.getSetting(SETTING_THEME) or '0'

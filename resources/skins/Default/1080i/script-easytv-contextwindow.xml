@@ -54,7 +54,7 @@
                 <top>-2</top>
                 <width>384</width>
                 <height>484</height>
-                <texture border="12" colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
+                <texture border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
             </control>
 
             <!-- Menu Background -->
@@ -89,8 +89,8 @@
                     <font>font12</font>
                     <textoffsetx>25</textoffsetx>
                     <textcolor>ffFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.Accent)]</focusedcolor>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</focusedcolor>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -103,8 +103,8 @@
                     <font>font12</font>
                     <textoffsetx>25</textoffsetx>
                     <textcolor>ffFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.Accent)]</focusedcolor>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</focusedcolor>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -117,8 +117,8 @@
                     <font>font12</font>
                     <textoffsetx>25</textoffsetx>
                     <textcolor>ffFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.Accent)]</focusedcolor>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</focusedcolor>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -131,8 +131,8 @@
                     <font>font12</font>
                     <textoffsetx>25</textoffsetx>
                     <textcolor>ffFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.Accent)]</focusedcolor>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</focusedcolor>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -145,8 +145,8 @@
                     <font>font12</font>
                     <textoffsetx>25</textoffsetx>
                     <textcolor>ffFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.Accent)]</focusedcolor>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</focusedcolor>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -159,8 +159,8 @@
                     <font>font12</font>
                     <textoffsetx>25</textoffsetx>
                     <textcolor>ffFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.Accent)]</focusedcolor>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</focusedcolor>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -173,8 +173,8 @@
                     <font>font12</font>
                     <textoffsetx>25</textoffsetx>
                     <textcolor>ffFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.Accent)]</focusedcolor>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</focusedcolor>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
             </control>

@@ -56,7 +56,7 @@
                 <top>-2</top>
                 <width>1204</width>
                 <height>704</height>
-                <texture border="12" colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
+                <texture border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
             </control>
 
             <!-- Rounded dark panel background -->
@@ -76,7 +76,7 @@
                 <width>1140</width>
                 <height>40</height>
                 <align>center</align>
-                <textcolor>$INFO[Window.Property(EasyTV.Accent)]</textcolor>
+                <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
                 <font>font36_title</font>
                 <label>-</label>
             </control>
@@ -87,7 +87,7 @@
                 <top>66</top>
                 <width>1140</width>
                 <height>2</height>
-                <texture colordiffuse="$INFO[Window.Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
+                <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
             </control>
 
             <!-- Search edit control (ID 2) + Clear button (ID 5) -->
@@ -120,11 +120,11 @@
                 <font>font12</font>
                 <label>X</label>
                 <textcolor>FFFFFFFF</textcolor>
-                <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                 <onleft>2</onleft>
                 <ondown>10</ondown>
                 <onup>21</onup>
-                <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                 <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
             </control>
 
@@ -146,12 +146,12 @@
                     <font>font10</font>
                     <textoffsetx>10</textoffsetx>
                     <textcolor>FFFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                     <onright>11</onright>
                     <onleft>11</onleft>
                     <onup>2</onup>
                     <ondown>100</ondown>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -166,12 +166,12 @@
                     <font>font10</font>
                     <textoffsetx>10</textoffsetx>
                     <textcolor>FFFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                     <onright>10</onright>
                     <onleft>10</onleft>
                     <onup>2</onup>
                     <ondown>100</ondown>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
             </control>
@@ -200,7 +200,7 @@
                         <aligny>center</aligny>
                         <font>font12</font>
                         <textcolor>FFCCCCCC</textcolor>
-                        <selectedcolor>$INFO[Window.Property(EasyTV.Accent)]</selectedcolor>
+                        <selectedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</selectedcolor>
                         <label>$INFO[ListItem.Label]</label>
                     </control>
 
@@ -210,7 +210,7 @@
                         <top>10</top>
                         <width>30</width>
                         <height>30</height>
-                        <texture colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/check_on.png</texture>
+                        <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/check_on.png</texture>
                         <visible>ListItem.IsSelected</visible>
                     </control>
 
@@ -233,7 +233,7 @@
                         <top>0</top>
                         <width>700</width>
                         <height>50</height>
-                        <texture colordiffuse="$INFO[Window.Property(EasyTV.AccentBG)]">easytv/white.png</texture>
+                        <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white.png</texture>
                     </control>
 
                     <!-- Show name -->
@@ -244,8 +244,8 @@
                         <height>50</height>
                         <aligny>center</aligny>
                         <font>font12</font>
-                        <textcolor>$INFO[Window.Property(EasyTV.Accent)]</textcolor>
-                        <selectedcolor>$INFO[Window.Property(EasyTV.Accent)]</selectedcolor>
+                        <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
+                        <selectedcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</selectedcolor>
                         <label>$INFO[ListItem.Label]</label>
                     </control>
 
@@ -286,7 +286,7 @@
                     <height>420</height>
                     <texture background="true">$INFO[Container(100).ListItem.Art(thumb)]</texture>
                     <aspectratio>keep</aspectratio>
-                    <bordertexture border="2" colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/white.png</bordertexture>
+                    <bordertexture border="2" colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/white.png</bordertexture>
                     <visible>!String.IsEmpty(Container(100).ListItem.Art(thumb))</visible>
                 </control>
             </control>
@@ -321,12 +321,12 @@
                     <font>font12</font>
                     <textoffsetx>10</textoffsetx>
                     <textcolor>FFFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                     <onright>21</onright>
                     <onleft>100</onleft>
                     <onup>100</onup>
                     <ondown>2</ondown>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -341,12 +341,12 @@
                     <font>font12</font>
                     <textoffsetx>10</textoffsetx>
                     <textcolor>FFFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                     <onright>20</onright>
                     <onleft>100</onleft>
                     <onup>100</onup>
                     <ondown>2</ondown>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
             </control>

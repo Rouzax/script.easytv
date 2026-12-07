@@ -53,7 +53,7 @@
                 <top>-2</top>
                 <width>804</width>
                 <height>494</height>
-                <texture border="12" colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
+                <texture border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
             </control>
 
             <!-- Rounded dark panel background -->
@@ -73,7 +73,7 @@
                 <width>740</width>
                 <height>40</height>
                 <align>center</align>
-                <textcolor>$INFO[Window.Property(EasyTV.Accent)]</textcolor>
+                <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
                 <font>font36_title</font>
                 <label>-</label>
             </control>
@@ -84,7 +84,7 @@
                 <top>66</top>
                 <width>740</width>
                 <height>2</height>
-                <texture colordiffuse="$INFO[Window.Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
+                <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
             </control>
 
             <!-- Show Poster (ID 20): 160x240 -->
@@ -141,10 +141,10 @@
                     <font>font12</font>
                     <textoffsetx>10</textoffsetx>
                     <textcolor>FFFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                     <onright>11</onright>
                     <onleft>11</onleft>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
 
@@ -159,10 +159,10 @@
                     <font>font12</font>
                     <textoffsetx>10</textoffsetx>
                     <textcolor>FFFFFFFF</textcolor>
-                    <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                    <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                     <onright>10</onright>
                     <onleft>10</onleft>
-                    <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                    <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                     <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
                 </control>
             </control>

@@ -18,23 +18,37 @@ This package provides UI functionality:
 """
 from __future__ import annotations
 
-from typing import Optional
+from typing import Mapping, Optional
 
+import xbmcaddon
 import xbmcgui
 
+from resources.lib.constants import SETTING_THEME, THEME_COLORS
 
-def apply_theme(window: xbmcgui.WindowXMLDialog, addon_id: Optional[str] = None) -> None:
-    """Set theme color properties on a window for skin XML $INFO references.
+HOME_WINDOW_ID = 10000
 
-    Args:
-        window: The dialog window to set properties on.
-        addon_id: Optional addon ID to read theme from (for clone support).
-            If None, reads from the calling addon's settings.
+
+def publish_colors(colors: Mapping[str, str]) -> None:
+    """Put a theme palette on the Home window, where the skin XML reads it.
+
+    Colours are read as Window(Home).Property(EasyTV.*), never from the
+    window itself: Kodi expands a colour's $INFO without a window context, so
+    an unqualified Window.Property() is read from whichever window is on top.
+    A library write redraws the Videos window behind an EasyTV dialog, and for
+    that frame its accent, frame and heading colours would come back empty.
     """
-    import xbmcaddon
+    home = xbmcgui.Window(HOME_WINDOW_ID)
+    for prop, value in colors.items():
+        home.setProperty(prop, value)
 
-    from resources.lib.constants import SETTING_THEME, THEME_COLORS
+
+def publish_theme(addon_id: Optional[str] = None) -> None:
+    """Publish the theme chosen in an add-on's settings before a window opens.
+
+    The Home window is shared by the main add-on and every clone, so each
+    window publishes again before it opens, with the theme of the add-on it
+    belongs to (``addon_id``; None means the calling add-on).
+    """
     addon = xbmcaddon.Addon(addon_id) if addon_id else xbmcaddon.Addon()
     theme = addon.getSetting(SETTING_THEME) or '0'
-    for prop, value in THEME_COLORS.get(theme, THEME_COLORS['0']).items():
-        window.setProperty(prop, value)
+    publish_colors(THEME_COLORS.get(theme, THEME_COLORS['0']))

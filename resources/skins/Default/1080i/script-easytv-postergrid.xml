@@ -48,7 +48,7 @@
                 <width>800</width>
                 <height>40</height>
                 <font>font36_title</font>
-                <textcolor>$INFO[Window.Property(EasyTV.Accent)]</textcolor>
+                <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
                 <label>$INFO[Window.Property(EasyTV.AddonName)]</label>
             </control>
 
@@ -70,7 +70,7 @@
                 <top>60</top>
                 <width>1840</width>
                 <height>2</height>
-                <texture colordiffuse="$INFO[Window.Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
+                <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
             </control>
 
             <!-- ==================== POSTER FILMSTRIP ==================== -->
@@ -106,7 +106,7 @@
                         <top>262</top>
                         <width>24</width>
                         <height>24</height>
-                        <texture colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/IconWatched.png</texture>
+                        <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/IconWatched.png</texture>
                         <visible>!String.IsEmpty(ListItem.Property(watched))</visible>
                     </control>
 
@@ -137,7 +137,7 @@
                             <top>77</top>
                             <width>426</width>
                             <height>636</height>
-                            <texture border="3" colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/white.png</texture>
+                            <texture border="3" colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/white.png</texture>
                         </control>
 
                         <!-- Poster image -->
@@ -156,7 +156,7 @@
                             <top>84</top>
                             <width>40</width>
                             <height>40</height>
-                            <texture colordiffuse="$INFO[Window.Property(EasyTV.Accent)]">easytv/IconWatched.png</texture>
+                            <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/IconWatched.png</texture>
                             <visible>!String.IsEmpty(ListItem.Property(watched))</visible>
                         </control>
 
@@ -181,7 +181,7 @@
                 <top>870</top>
                 <width>1840</width>
                 <height>2</height>
-                <texture colordiffuse="$INFO[Window.Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
+                <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
             </control>
 
             <!-- Show title -->
@@ -191,7 +191,7 @@
                 <width>700</width>
                 <height>35</height>
                 <font>font13</font>
-                <textcolor>$INFO[Window.Property(EasyTV.Accent)]</textcolor>
+                <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
                 <label>$INFO[Container(655).ListItem.Label]</label>
             </control>
 
@@ -203,7 +203,7 @@
                 <height>28</height>
                 <font>font10</font>
                 <textcolor>FFFFFFFF</textcolor>
-                <label>[COLOR $INFO[Window.Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(episodeno)][/COLOR]  $INFO[Container(655).ListItem.Label2]</label>
+                <label>[COLOR $INFO[Window(Home).Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(episodeno)][/COLOR]  $INFO[Container(655).ListItem.Label2]</label>
             </control>
 
             <!-- Genre + Duration/ep -->
@@ -225,7 +225,7 @@
                 <height>28</height>
                 <font>font10</font>
                 <textcolor>FFAAAAAA</textcolor>
-                <label>$ADDON[script.easytv 32223] [COLOR $INFO[Window.Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(numondeck)][/COLOR]  ·  $ADDON[script.easytv 32224] [COLOR $INFO[Window.Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(numwatched)][/COLOR]  ·  $ADDON[script.easytv 32225] [COLOR $INFO[Window.Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(numskipped)][/COLOR]</label>
+                <label>$ADDON[script.easytv 32223] [COLOR $INFO[Window(Home).Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(numondeck)][/COLOR]  ·  $ADDON[script.easytv 32224] [COLOR $INFO[Window(Home).Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(numwatched)][/COLOR]  ·  $ADDON[script.easytv 32225] [COLOR $INFO[Window(Home).Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(numskipped)][/COLOR]</label>
             </control>
 
             <!-- Last Watched -->
@@ -236,7 +236,7 @@
                 <height>28</height>
                 <font>font10</font>
                 <textcolor>FFAAAAAA</textcolor>
-                <label>$ADDON[script.easytv 32065]  [COLOR $INFO[Window.Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(lastwatched)][/COLOR]</label>
+                <label>$ADDON[script.easytv 32065]  [COLOR $INFO[Window(Home).Property(EasyTV.Accent)]]$INFO[Container(655).ListItem.Property(lastwatched)][/COLOR]</label>
             </control>
 
             <!-- Plot -->
@@ -262,13 +262,13 @@
                 <font>font12</font>
                 <textoffsetx>10</textoffsetx>
                 <textcolor>FFFFFFFF</textcolor>
-                <focusedcolor>$INFO[Window.Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
                 <label>$ADDON[script.easytv 32227]</label>
                 <onup>655</onup>
                 <ondown>655</ondown>
                 <onleft>10</onleft>
                 <onright>10</onright>
-                <texturefocus border="12" colordiffuse="$INFO[Window.Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
                 <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
             </control>
         </control>

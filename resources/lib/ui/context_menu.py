@@ -34,6 +34,7 @@ from typing import TYPE_CHECKING, Optional, Union, cast
 import xbmc
 import xbmcgui
 
+from resources.lib import ui
 from resources.lib.constants import (
     CONTEXT_EXPORT_SELECTION,
     CONTEXT_PLAY_FROM_HERE,
@@ -100,6 +101,7 @@ class ContextMenuWindow(xbmcgui.WindowXMLDialog):
         
         # Call parent init
         super().__init__(*args, **kwargs)
+        ui.publish_theme()
         
         # Will be set during onInit
         self.contextoption: Union[int, str] = ''
@@ -110,9 +112,6 @@ class ContextMenuWindow(xbmcgui.WindowXMLDialog):
 
         Sets up button labels based on current multiselect state.
         """
-        # Set theme color properties for skin XML
-        from resources.lib.ui import apply_theme
-        apply_theme(self)
 
         self.contextoption = ''
 
