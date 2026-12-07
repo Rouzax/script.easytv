@@ -16,7 +16,7 @@ that addon's name, theme, and skin path (useful for testing clones).
 """
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple, Union, cast
+from typing import Any, Dict, List, Optional, Tuple, Union, cast
 
 import xbmcaddon
 import xbmcgui
@@ -99,21 +99,26 @@ def _fetch_browse_data() -> Optional[List[list]]:
     return data
 
 
-def _get_show_poster() -> str:
-    """Find a show poster from window properties for preview dialogs."""
+def _sample_episode() -> Optional[Dict[str, Any]]:
+    """The first on-deck episode EasyTV tracks, with its show's poster.
+
+    The prompt previews show a real show, so title, numbering and poster
+    belong together. Returns None when the service has no on-deck data.
+    """
     data = _fetch_browse_data()
     if not data:
-        return ""
+        return None
 
-    from resources.lib.constants import KODI_HOME_WINDOW_ID
-    window = xbmcgui.Window(KODI_HOME_WINDOW_ID)
+    from resources.lib.data.queries import build_episode_prompt_info_query
+    from resources.lib.data.shows import get_show_poster
+    from resources.lib.utils import json_query
 
-    for show in data:
-        show_id = show[1]
-        poster = window.getProperty("EasyTV.%s.Art(tvshow.poster)" % show_id)
-        if poster:
-            return poster
-    return ""
+    _lastplayed, show_id, episode_id = data[0]
+    details = json_query(build_episode_prompt_info_query(int(episode_id))).get("episodedetails")
+    if not details:
+        return None
+    details["poster"] = get_show_poster(show_id)
+    return details
 
 
 def preview_confirm() -> None:
@@ -248,12 +253,25 @@ def preview_next_episode() -> None:
     from resources.lib.ui.dialogs import CountdownDialog
     from resources.lib.utils import lang
 
-    poster = _get_show_poster()
+    ep = _sample_episode()
+    if ep:
+        show = ep.get("showtitle", "")
+        next_se = "S%02dE%02d" % (int(ep.get("season", 0)), int(ep.get("episode", 0)))
+        poster = ep.get("poster", "")
+        ep_title = ep.get("title", "")
+    else:
+        show, next_se, poster, ep_title = "Breaking Bad", "S03E07", "", "One Minute"
+    # The prompt's own wording; the finished episode is left out, as the real
+    # prompt does when it has no details for it.
+    message = "%s[CR][B]%s[/B]" % (lang(32164), show)
+    subtitle = "%s[CR][B]%s[/B]" % (lang(32165), next_se)
+    if ep_title:
+        subtitle += " " + ep_title
 
     dlg = CountdownDialog(
         'script-easytv-nextepisode.xml', script_path, 'Default', '1080i',
-        message="Breaking Bad",
-        subtitle="S03E07 \u2014 One Minute",
+        message=message,
+        subtitle=subtitle,
         yes_label=lang(32092),       # "Play"
         no_label=lang(32091),        # "Don't Play"
         duration=15,
@@ -276,12 +294,19 @@ def preview_missed_warning() -> None:
     from resources.lib.ui.dialogs import CountdownDialog
     from resources.lib.utils import lang
 
-    poster = _get_show_poster()
+    ep = _sample_episode()
+    if ep:
+        show = ep.get("showtitle", "")
+        season, episode = int(ep.get("season", 0)), int(ep.get("episode", 0))
+        poster = ep.get("poster", "")
+    else:
+        show, season, episode, poster = "Better Call Saul", 4, 3, ""
+    identifier = lang(32161) % (show, "%02d" % season, "%02d" % episode)
 
     dlg = CountdownDialog(
         'script-easytv-missedwarning.xml', script_path, 'Default', '1080i',
-        message="Better Call Saul S04E03 was skipped.\nPlay the stored episode instead?",
-        subtitle="An earlier episode was expected next",
+        message="[B]%s[/B][CR]%s" % (identifier, lang(32169)),
+        subtitle=lang(32162),
         yes_label=lang(32078),   # "Yes"
         no_label=lang(32079),    # "No"
         duration=0,
