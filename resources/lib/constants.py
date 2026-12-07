@@ -115,6 +115,9 @@ KODI_FULLSCREEN_VIDEO_WINDOW_ID = 12005
 # =============================================================================
 # Main loops
 DAEMON_LOOP_SLEEP_MS = 100
+# A tick step that keeps failing logs its traceback at most once per interval
+# (with the count of repeats in between), instead of ten times a second.
+STEP_ERROR_LOG_INTERVAL_S = 60
 MAIN_LOOP_SLEEP_MS = 100
 
 # Playlist operations

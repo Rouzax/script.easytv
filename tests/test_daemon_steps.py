@@ -1,0 +1,87 @@
+"""One failing step of the service tick must not stop the others."""
+from __future__ import annotations
+
+from unittest.mock import MagicMock
+
+import pytest
+
+from resources.lib.service import daemon as daemon_mod
+from tests.test_scan_cooldown import _make_daemon
+
+
+@pytest.fixture
+def daemon(monkeypatch):
+    d = _make_daemon()
+    d._check_shared_db_sync = MagicMock()
+    d._process_force_sync = MagicMock()
+    d._process_sync_pending_shows = MagicMock()
+    d._process_episode_playback = MagicMock()
+    d._check_playback_position = MagicMock()
+    d._handle_playback_abandoned = MagicMock()
+    d._window.getProperty.return_value = ''
+    monkeypatch.setattr(daemon_mod.xbmc, "Player", lambda: MagicMock(isPlayingVideo=lambda: False))
+    return d
+
+
+def _playing(d, show_id=7):
+    d._player._playing_showid = show_id
+    d._state.shows_with_next_episodes = [show_id]
+    d._state.target = True
+    d._current_show_id = show_id
+
+
+def test_a_failing_early_step_does_not_skip_playback_tracking(daemon):
+    daemon._process_force_sync.side_effect = RuntimeError("db down")
+    _playing(daemon)
+
+    daemon._process_events()
+
+    daemon._process_sync_pending_shows.assert_called_once()
+    daemon._process_episode_playback.assert_called_once()
+    daemon._check_playback_position.assert_called_once()
+    daemon._handle_playback_abandoned.assert_called_once()
+
+
+def test_per_cycle_state_is_reset_even_when_a_step_fails(daemon):
+    daemon._process_episode_playback.side_effect = RuntimeError("boom")
+    _playing(daemon)
+    daemon._is_random_show = True
+
+    daemon._process_events()
+
+    assert daemon._player._playing_showid is False
+    assert daemon._is_random_show is False
+
+
+def _exception_logs(d, step):
+    return [c for c in d._log.exception.call_args_list
+            if c.kwargs.get("step") == step]
+
+
+def test_a_repeating_failure_is_logged_once_per_interval(daemon, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(daemon_mod.time, "monotonic", lambda: clock[0])
+    daemon._check_shared_db_sync.side_effect = RuntimeError("db down")
+
+    for _ in range(50):        # five seconds of ticks
+        daemon._process_events()
+        clock[0] += 0.1
+    assert len(_exception_logs(daemon, "shared_db_sync")) == 1
+
+    clock[0] += daemon_mod.STEP_ERROR_LOG_INTERVAL_S
+    daemon._process_events()
+    logs = _exception_logs(daemon, "shared_db_sync")
+    assert len(logs) == 2
+    assert logs[1].kwargs["suppressed"] == 49
+
+
+def test_each_step_has_its_own_log_interval(daemon, monkeypatch):
+    monkeypatch.setattr(daemon_mod.time, "monotonic", lambda: 1000.0)
+    daemon._check_shared_db_sync.side_effect = RuntimeError("a")
+    daemon._process_force_sync.side_effect = RuntimeError("b")
+
+    daemon._process_events()
+    daemon._process_events()
+
+    assert len(_exception_logs(daemon, "shared_db_sync")) == 1
+    assert len(_exception_logs(daemon, "force_sync")) == 1

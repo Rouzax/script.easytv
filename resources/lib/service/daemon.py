@@ -30,6 +30,9 @@ Logging:
         - service.loop_start (INFO): Main loop started
         - service.loop_stop (INFO): Main loop ended
         - service.event_error (ERROR): Unhandled error in event processing
+        - service.step_error (ERROR): One tick step failed; the rest of the tick
+            ran. Repeats log once per STEP_ERROR_LOG_INTERVAL_S with a
+            suppressed count
         - icon.restored (INFO): Custom icon restored after addon upgrade
         - icon.restore_failed (WARNING): Custom icon backup missing
         - settings.threshold (INFO): Watched threshold configured
@@ -67,7 +70,18 @@ import os
 import random
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple, Union, cast
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+    cast,
+)
 
 import xbmc
 import xbmcaddon
@@ -102,6 +116,7 @@ from resources.lib.constants import (
     PROP_SYNC_PENDING_SHOWS,
     PROP_VERSION,
     SETTING_MULTI_INSTANCE_SYNC,
+    STEP_ERROR_LOG_INTERVAL_S,
     SYNC_CHECK_INTERVAL_TICKS,
     TARGET_DETECTION_MAX_TICKS,
     TARGET_DETECTION_SLEEP_MS,
@@ -288,6 +303,10 @@ class ServiceDaemon:
         addon: The addon instance for settings access.
         logger: Optional logger instance.
     """
+
+    # Per tick step: when its failure was last logged, and how many repeats
+    # were suppressed since. Created on the first failure.
+    _step_errors: Optional[Dict[str, Tuple[Optional[float], int]]] = None
     
     def __init__(
         self,
@@ -509,7 +528,52 @@ class ServiceDaemon:
 
         self._pending_next_episode = False
 
-        # Handle library updates (cooldown guard batches rapid scans)
+        # Each step runs in its own guard: a step that keeps failing (the
+        # shared database being down, say) must not skip the playback
+        # tracking that follows it on every tick.
+        try:
+            self._run_step("library_update", self._process_library_update)
+            self._run_step("shared_db_sync", self._check_shared_db_sync)
+            self._run_step("force_sync", self._process_force_sync)
+            self._run_step("sync_pending", self._process_sync_pending_shows)
+            self._run_step("shuffle_request", self._process_shuffle_request)
+            self._run_step("regenerate_request", self._process_regenerate_request)
+            self._run_step("episode_playback", self._process_playing_episode)
+            self._run_step("playback_position", self._process_playback_position)
+            self._run_step("playback_abandoned", self._process_playback_abandoned)
+        finally:
+            # Reset per-cycle state
+            self._player._playing_showid = False
+            self._is_random_show = False
+
+    def _run_step(self, step: str, fn: Callable[[], None]) -> None:
+        """Run one tick step, logging a failure without stopping the tick.
+
+        A step that fails on every tick logs its traceback once per
+        STEP_ERROR_LOG_INTERVAL_S, with the number of failures suppressed
+        since the last line.
+        """
+        try:
+            fn()
+        except Exception:
+            if self._step_errors is None:
+                self._step_errors = {}
+            now = time.monotonic()
+            last, suppressed = self._step_errors.get(step, (None, 0))
+            if last is not None and now - last < STEP_ERROR_LOG_INTERVAL_S:
+                self._step_errors[step] = (last, suppressed + 1)
+                return
+            self._step_errors[step] = (now, 0)
+            self._log.exception(
+                "Service tick step failed",
+                event="service.step_error",
+                step=step,
+                suppressed=suppressed,
+            )
+
+    def _process_library_update(self) -> None:
+        """Refresh every show once a library scan's cooldown has elapsed."""
+        assert self._monitor is not None
         if self._monitor.consume_scan_update():
             self._log.info(
                 "Scan cooldown elapsed, refreshing episode list",
@@ -521,46 +585,37 @@ class ServiceDaemon:
                 set(self._all_shows_list), self._addon, self._log
             )
 
-        # Check shared DB for shows added/removed by other instances
-        self._check_shared_db_sync()
-
-        # Run an immediate sync if the UI requested one (on-open trigger)
-        self._process_force_sync()
-
-        # Process shows flagged by clone sync for immediate integration
-        self._process_sync_pending_shows()
-
-        # Handle random order shuffle request
-        shuffle_request = self._window.getProperty(PROP_RANDOM_ORDER_SHUFFLE)
-        if shuffle_request == 'true':
+    def _process_shuffle_request(self) -> None:
+        """Reshuffle random-order shows when the add-on asks for it."""
+        if self._window.getProperty(PROP_RANDOM_ORDER_SHUFFLE) == 'true':
             self._window.setProperty(PROP_RANDOM_ORDER_SHUFFLE, 'false')
             self._log.debug("Reshuffling random order shows")
             self._reshuffle_random_order_shows()
-        
-        # Handle playlist regeneration request (from continuation prompt)
-        regen_request = self._window.getProperty(PROP_PLAYLIST_REGENERATE)
-        if regen_request == 'true':
+
+    def _process_regenerate_request(self) -> None:
+        """Regenerate the playlist when the continuation prompt asks for it."""
+        if self._window.getProperty(PROP_PLAYLIST_REGENERATE) == 'true':
             self._window.setProperty(PROP_PLAYLIST_REGENERATE, 'false')
             self._regenerate_playlist()
-        
-        # Process episode playback if a tracked show is playing
-        if (self._player._playing_showid and 
-            self._player._playing_showid in self._state.shows_with_next_episodes):
+
+    def _process_playing_episode(self) -> None:
+        """Pick up a tracked show's episode that has started playing."""
+        assert self._player is not None
+        if (self._player._playing_showid and
+                self._player._playing_showid in self._state.shows_with_next_episodes):
             self._process_episode_playback()
-        
-        # Check playback position for swap over
+
+    def _process_playback_position(self) -> None:
+        """Check whether the playing episode has passed the watched point."""
         if self._state.target:
             self._check_playback_position()
 
-        # Detect abandoned playback (stopped before watched threshold)
+    def _process_playback_abandoned(self) -> None:
+        """Detect playback stopped before the watched threshold."""
         if (self._state.target and self._current_show_id and
                 not xbmc.Player().isPlayingVideo()):
             self._handle_playback_abandoned()
 
-        # Reset per-cycle state
-        self._player._playing_showid = False
-        self._is_random_show = False
-    
     def _process_episode_playback(self) -> None:
         """
         Process episode playback detection.
