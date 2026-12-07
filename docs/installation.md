@@ -144,7 +144,7 @@ If it's disabled, click to enable it and restart Kodi.
 
 For debugging, you can verify EasyTV is tracking shows:
 
-1. Enable **Settings → Advanced → Debugging → Enable debug logging**
+1. Enable **Settings → Advanced → Debugging → Enable debug logging** (the Debugging group only appears at the Advanced or Expert settings level; see [Enabling Logs](troubleshooting-and-faq.md#enabling-logs))
 2. Open the log file at `special://profile/addon_data/script.easytv/logs/easytv.log`
 3. Look for entries showing shows being processed
 

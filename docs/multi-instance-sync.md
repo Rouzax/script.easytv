@@ -101,16 +101,15 @@ On **each** Kodi device:
 
 ### Verify It's Working
 
-After enabling sync and restarting:
+After enabling sync and restarting Kodi, check the log for these entries. They are in Kodi's own log, and also in `easytv.log` if debug logging was on when Kodi started (**Settings → Advanced → Debugging → Enable debug logging**; see [Enabling Logs](troubleshooting-and-faq.md#enabling-logs)):
 
-1. Enable debug logging: **Settings → Advanced → Debugging → Enable debug logging**
-2. Check the log file for these entries:
+1. Look for these lines (your host and database names will differ):
    ```
-   [EasyTV.storage] INFO: Using shared database storage, database=easytv_myvideos
-   [EasyTV.shareddb] INFO: Connected to database, host=your-db-host, port=3306
+   [EasyTV.shareddb] Connected to database | event=shareddb.connect, host=your-db-host, port=3306
+   [EasyTV.storage] Using shared database storage | event=storage.init_shared, database=easytv_myvideos
    ```
-3. Watch an episode on one device
-4. Check that the other device shows the correct next episode
+2. Watch an episode on one device
+3. Check that the other device shows the correct next episode
 
 ### First-Time Migration
 

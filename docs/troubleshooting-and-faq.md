@@ -249,7 +249,7 @@ An episode title, show title, plot, genre or file path in EasyTV shows the repla
 **Why it happens:** that text is stored in the Kodi video library with a character that is not valid UTF-8, typically an accented letter (such as é) saved in an older encoding, often from an NFO file or an old scrape. EasyTV deliberately shows `�` in its place, because handing that text back to Kodi unchanged would crash Kodi. This is protection, not a bug, and playback of the episode is unaffected.
 
 **Find the affected item:**
-1. Enable debug logging: **Settings → Advanced → Debugging**, then enable **Enable debug logging**
+1. Enable debug logging: **Settings → Advanced → Debugging**, then enable **Enable debug logging** (the Debugging group only appears at the Advanced or Expert settings level; see [Enabling Logs](#enabling-logs))
 2. Restart Kodi (EasyTV reads your whole TV library when it starts, so a restart makes it read every title again with logging on)
 3. Search `easytv.log` for `jsonrpc.invalid_utf8` (locations are in [Log File Locations](#log-file-locations))
 
