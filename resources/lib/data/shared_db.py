@@ -376,6 +376,21 @@ class SharedDatabase:
         assert self._conn is not None
         return self._conn
     
+    def _write_connection(self) -> "Connection":
+        """
+        Get the connection for a write, outside any earlier read's transaction.
+
+        Reads commit before reading but leave their own transaction open, so
+        the connection keeps that read's snapshot until the next commit. On
+        MariaDB with innodb_snapshot_isolation (on in newer releases) a write
+        in that transaction fails with error 1020 once another instance has
+        changed a row it touches, and every write bumps the shared global_rev
+        row. Committing first gives the write a transaction of its own.
+        """
+        conn = self._get_connection()
+        conn.commit()
+        return conn
+
     def _ensure_db_selected(self) -> None:
         """
         Re-select the EasyTV database after a connection reconnect.
@@ -1174,7 +1189,12 @@ class SharedDatabase:
             raise ValueError("set_show_tracking: missing required field 'ondeck_episode_id'")
 
         start_time = time.time()
-        conn = self._get_connection()
+        # A batch shares one transaction: only its first real write starts it,
+        # so earlier upserts of the same batch are never committed early.
+        if self._batch_active and self._batch_write_count > 0:
+            conn = self._get_connection()
+        else:
+            conn = self._write_connection()
         cursor = conn.cursor()
         
         try:
@@ -1273,7 +1293,7 @@ class SharedDatabase:
         if not show_ids:
             return 0
         
-        conn = self._get_connection()
+        conn = self._write_connection()
         cursor = conn.cursor()
         
         try:
@@ -1325,7 +1345,7 @@ class SharedDatabase:
         Returns:
             True if migration succeeded, False if old_id not found.
         """
-        conn = self._get_connection()
+        conn = self._write_connection()
         cursor = conn.cursor()
         
         try:
@@ -1474,7 +1494,7 @@ class SharedDatabase:
         Used for troubleshooting or when user wants to fully reset.
         Resets global_rev to 0 and removes all show tracking.
         """
-        conn = self._get_connection()
+        conn = self._write_connection()
         cursor = conn.cursor()
         
         try:
@@ -1516,7 +1536,7 @@ class SharedDatabase:
             instance_id = f"{socket.gethostname()}-{os.getpid()}"
         
         with log_timing(log, "shareddb.migration_claim", instance_id=instance_id):
-            conn = self._get_connection()
+            conn = self._write_connection()
             cursor = conn.cursor()
             
             try:
@@ -1561,7 +1581,7 @@ class SharedDatabase:
     
     def release_migration_lock(self) -> None:
         """Release migration lock after completion."""
-        conn = self._get_connection()
+        conn = self._write_connection()
         cursor = conn.cursor()
         try:
             cursor.execute(f"""

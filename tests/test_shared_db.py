@@ -607,3 +607,88 @@ class TestConnectTimeouts:
         # for reads and writes.
         assert 0 < SHARED_DB_CONNECT_TIMEOUT_S <= 10
         assert 0 < SHARED_DB_IO_TIMEOUT_S
+
+
+class TestWritesStartAFreshTransaction:
+    """Every write path ends any read transaction before its first statement.
+
+    Reads commit before reading but leave their own transaction open, so the
+    connection keeps that read's snapshot. On MariaDB with
+    innodb_snapshot_isolation (on in newer releases) a write in that same
+    transaction fails with error 1020 when another instance changed a row it
+    touches since the read, and the global_rev bump every write makes is such
+    a row. Verified against MariaDB 12.3: read show_tracking, a peer bumps
+    global_rev, then the revision UPDATE fails unless a commit comes first.
+    """
+
+    def _record(self, mock_conn):
+        calls = []
+        cursor = MagicMock()
+        cursor.rowcount = 1
+        cursor.fetchone.return_value = (5,)
+        cursor.fetchall.return_value = []
+        cursor.execute.side_effect = lambda *a, **k: calls.append("execute")
+        mock_conn.cursor.return_value = cursor
+        mock_conn.commit.side_effect = lambda: calls.append("commit")
+        return calls
+
+    def _row(self):
+        return {'show_title': 'Barry', 'show_year': 2018,
+                'ondeck_episode_id': 16, 'ondeck_list': [16],
+                'offdeck_list': [], 'watched_count': 1, 'unwatched_count': 1}
+
+    def test_set_show_tracking(self):
+        db, conn = _make_shared_db()
+        db._batch_active = False
+        db._batch_preload = None
+        calls = self._record(conn)
+        db.set_show_tracking(7, self._row())
+        assert calls[0] == "commit", calls
+
+    def test_delete_show_tracking(self):
+        db, conn = _make_shared_db()
+        calls = self._record(conn)
+        db.delete_show_tracking([7])
+        assert calls[0] == "commit", calls
+
+    def test_migrate_show_id(self):
+        db, conn = _make_shared_db()
+        calls = self._record(conn)
+        db.migrate_show_id(7, 8)
+        assert calls[0] == "commit", calls
+
+    def test_clear_all_data(self):
+        db, conn = _make_shared_db()
+        calls = self._record(conn)
+        db.clear_all_data()
+        assert calls[0] == "commit", calls
+
+    def test_try_claim_migration(self):
+        db, conn = _make_shared_db()
+        calls = self._record(conn)
+        db.try_claim_migration("box-1")
+        assert calls[0] == "commit", calls
+
+    def test_release_migration_lock(self):
+        db, conn = _make_shared_db()
+        calls = self._record(conn)
+        db.release_migration_lock()
+        assert calls[0] == "commit", calls
+
+    def test_batch_commits_once_before_its_first_write(self):
+        db, conn = _make_shared_db()
+        calls = self._record(conn)
+        with db.batch_write():
+            db.set_show_tracking(7, self._row())
+            db.set_show_tracking(8, self._row())
+        # One fresh start, two upserts, then the finalize bump and its commit.
+        assert calls[:3] == ["commit", "execute", "execute"], calls
+        assert calls.count("commit") == 2, calls
+
+    def test_batch_with_only_skipped_writes_opens_no_connection(self):
+        db, conn = _make_shared_db()
+        calls = self._record(conn)
+        with db.batch_write(preload={7: self._row()}, current_rev=5):
+            db.set_show_tracking(7, self._row())
+        assert calls == []
+        db._get_connection.assert_not_called()
