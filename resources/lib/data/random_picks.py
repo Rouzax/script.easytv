@@ -148,6 +148,10 @@ class RandomPickRecorder:
 
     def __init__(self) -> None:
         self._saved: Optional[Dict[int, int]] = None
+        # The picks whose save last failed. record() runs every tick, so a
+        # save that keeps failing (read-only or full disk) is retried only
+        # once the picks change, not ten times a second.
+        self._failed: Optional[Dict[int, int]] = None
 
     def record(self, random_show_ids: List[int]) -> None:
         """Save the current picks of ``random_show_ids`` when they changed."""
@@ -161,5 +165,10 @@ class RandomPickRecorder:
                 episode_id = self._saved.get(show_id)
             if episode_id is not None:
                 current[show_id] = episode_id
-        if current != self._saved and save_random_picks(current):
+        if current == self._saved or current == self._failed:
+            return
+        if save_random_picks(current):
             self._saved = current
+            self._failed = None
+        else:
+            self._failed = current

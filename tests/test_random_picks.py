@@ -119,3 +119,19 @@ def test_recorder_keeps_saved_pick_while_window_is_still_empty(picks_path, fake_
     fake_window["EasyTV.9.EpisodeID"] = "223"
     RandomPickRecorder().record([5, 9])
     assert load_random_picks() == {5: 111, 9: 223}
+
+
+def test_recorder_does_not_retry_a_failed_save_until_picks_change(
+        picks_path, fake_window, mocker):
+    """The recorder runs every tick; a save that keeps failing must not be retried each time."""
+    save = mocker.patch.object(random_picks, "save_random_picks", return_value=False)
+    fake_window["EasyTV.5.EpisodeID"] = "111"
+    rec = RandomPickRecorder()
+    for _ in range(5):
+        rec.record([5])
+    assert save.call_count == 1
+
+    # A new pick is a new state worth trying to save.
+    fake_window["EasyTV.5.EpisodeID"] = "112"
+    rec.record([5])
+    assert save.call_count == 2
