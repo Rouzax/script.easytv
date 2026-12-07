@@ -331,6 +331,7 @@ Database connection and operations.
 | `shareddb.init_separate` | INFO | Using dedicated easytv database |
 | `shareddb.init_fallback` | INFO | Using Kodi DB (CREATE DATABASE denied) |
 | `shareddb.init_prefixed` | INFO | Using prefixed tables in Kodi DB |
+| `shareddb.init_retry` | WARNING | Schema setup failed for a reason other than permissions; the connection is dropped and setup is retried on the next attempt |
 | `shareddb.schema_migrate` | INFO | Schema migration applied |
 | `shareddb.migration_claimed` | INFO | Migration lock acquired |
 | `shareddb.migration_lock_stolen` | WARNING | Stale lock stolen (crashed instance) |
