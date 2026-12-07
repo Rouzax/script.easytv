@@ -29,6 +29,7 @@ def _make_daemon():
     daemon._sync_tick_counter = 0
     daemon._last_sync_rev = 0
     daemon._last_sync_updated_at = None
+    daemon._sync_skip_logged = False
 
     class FakeState:
         shows_with_next_episodes = []
@@ -87,6 +88,28 @@ class TestCheckSharedDbSync:
         daemon._player.isPlayingVideo.return_value = False
         daemon._check_shared_db_sync()
         mock_get_storage.assert_called_once()
+
+    @patch('resources.lib.service.daemon.get_storage')
+    def test_playback_skip_is_logged_once_per_wait(self, mock_get_storage):
+        """The check retries every tick while video plays; one log line is enough."""
+        daemon = _make_daemon()
+        daemon._sync_tick_counter = SYNC_CHECK_INTERVAL_TICKS
+        daemon._player.isPlayingVideo.return_value = True
+        for _ in range(5):
+            daemon._check_shared_db_sync()
+        skips = [c for c in daemon._log.debug.call_args_list
+                 if c.kwargs.get("event") == "sync.daemon_skip_playback"]
+        assert len(skips) == 1
+
+        # After a check has run, the next wait is logged again.
+        daemon._player.isPlayingVideo.return_value = False
+        daemon._check_shared_db_sync()
+        daemon._sync_tick_counter = SYNC_CHECK_INTERVAL_TICKS
+        daemon._player.isPlayingVideo.return_value = True
+        daemon._check_shared_db_sync()
+        skips = [c for c in daemon._log.debug.call_args_list
+                 if c.kwargs.get("event") == "sync.daemon_skip_playback"]
+        assert len(skips) == 2
 
     @patch('resources.lib.service.daemon.get_storage')
     def test_skips_before_interval(self, mock_get_storage):

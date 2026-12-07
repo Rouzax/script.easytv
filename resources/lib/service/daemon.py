@@ -338,6 +338,7 @@ class ServiceDaemon:
         # Track multi-instance sync setting for change detection
         self._sync_enabled: bool = False
         self._sync_tick_counter: int = 0
+        self._sync_skip_logged: bool = False
         self._last_sync_rev: int = 0
         # Opaque server-side updated_at watermark for change detection.
         # None until seeded at startup (see _initialize_storage).
@@ -1061,12 +1062,17 @@ class ServiceDaemon:
 
         # Checked before the counter resets, so a check skipped for playback
         # runs on the first idle tick instead of five minutes later.
+        # The check is retried on every tick while video plays, so log the
+        # wait once rather than ten times a second.
         if self._is_video_playing():
-            self._log.debug(
-                "Skipping shared DB sync (playback active)",
-                event="sync.daemon_skip_playback",
-            )
+            if not self._sync_skip_logged:
+                self._log.debug(
+                    "Skipping shared DB sync (playback active)",
+                    event="sync.daemon_skip_playback",
+                )
+                self._sync_skip_logged = True
             return
+        self._sync_skip_logged = False
         self._sync_tick_counter = 0
 
         storage = get_storage()
