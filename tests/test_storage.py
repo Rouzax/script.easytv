@@ -906,3 +906,51 @@ class TestFirstEncounterRefreshesResume:
             storage.get_ondeck_bulk([10], refresh_display=True)
 
         assert 10 in storage.last_refreshed_show_ids
+
+
+class TestGetCurrentPicks:
+    """Each random-order show's current pick, read in one call."""
+
+    def test_window_storage_picks_come_from_local_source(self, mocker):
+        from resources.lib.data.storage import WindowPropertyStorage
+        local = mocker.patch("resources.lib.data.storage.read_local_picks",
+                             return_value={5: 111})
+        assert WindowPropertyStorage().get_current_picks([5, 6]) == {5: 111}
+        local.assert_called_once_with([5, 6])
+
+    def test_shared_picks_use_batch_preload_without_another_query(self, mocker):
+        from resources.lib.data.storage import SharedDatabaseStorage
+        mocker.patch.object(SharedDatabaseStorage, "_update_window_properties")
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = (
+            {5: {"ondeck_episode_id": 111}, 6: {"ondeck_episode_id": None}}, 7)
+        db.batch_final_rev = None
+        storage = SharedDatabaseStorage(db)
+        with storage.batch_write([5, 6]):
+            assert storage.get_current_picks([5, 6]) == {5: 111}
+        assert db.get_show_tracking_bulk_with_rev.call_count == 1
+
+    def test_shared_picks_outside_a_batch_read_once(self, mocker):
+        from resources.lib.data.storage import SharedDatabaseStorage
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = (
+            {5: {"ondeck_episode_id": 111}, 9: {"ondeck_episode_id": 222}}, 7)
+        assert SharedDatabaseStorage(db).get_current_picks([5, 9]) == {5: 111, 9: 222}
+        db.get_show_tracking_bulk_with_rev.assert_called_once_with([5, 9])
+
+    def test_shared_picks_read_failure_is_none(self):
+        from resources.lib.data.storage import SharedDatabaseStorage
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.side_effect = OSError("down")
+        assert SharedDatabaseStorage(db).get_current_picks([5]) is None
+
+    def test_batch_whose_preload_failed_reads_again(self, mocker):
+        # The batch falls back to unbatched writes when its preload fails;
+        # the picks must then come from a fresh read, not from nothing.
+        from resources.lib.data.storage import SharedDatabaseStorage
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.side_effect = [
+            OSError("down"), ({5: {"ondeck_episode_id": 111}}, 7)]
+        storage = SharedDatabaseStorage(db)
+        with storage.batch_write([5]):
+            assert storage.get_current_picks([5]) == {5: 111}

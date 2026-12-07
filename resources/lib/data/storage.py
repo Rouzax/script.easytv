@@ -64,6 +64,7 @@ from resources.lib.constants import (
     SETTING_MULTI_INSTANCE_SYNC,
 )
 from resources.lib.data.queries import build_episode_details_query
+from resources.lib.data.random_picks import read_local_picks
 from resources.lib.utils import get_bool_setting, get_logger, json_query, lang
 
 log = get_logger('storage')
@@ -192,6 +193,21 @@ class StorageBackend(ABC):
             Tuple of (data_dict, current_revision) where:
                 - data_dict: {show_id: {ondeck data}}
                 - current_revision: The global_rev at time of read
+        """
+        ...
+
+    @abstractmethod
+    def get_current_picks(self, show_ids: List[int]) -> Optional[Dict[int, int]]:
+        """
+        The current next episode of each show, read in one call.
+
+        Args:
+            show_ids: Kodi TV show IDs.
+
+        Returns:
+            {show_id: ondeck_episode_id} for shows that have one, or None
+            when the source could not be read. None is not "no picks": a
+            caller that re-picks on None would overwrite picks it never saw.
         """
         ...
     
@@ -353,6 +369,10 @@ class WindowPropertyStorage(StorageBackend):
             if show_data is not None:
                 data[show_id] = show_data
         return data, 0  # Revision 0 = always fresh for single instance
+
+    def get_current_picks(self, show_ids: List[int]) -> Optional[Dict[int, int]]:
+        """This box's picks: window properties, else the saved picks file."""
+        return read_local_picks(show_ids)
     
     def set_ondeck(self, show_id: int, data: Dict[str, Any]) -> None:
         """Store ondeck data in window properties."""
@@ -441,6 +461,9 @@ class SharedDatabaseStorage(StorageBackend):
         """
         self._db = db
         self._batch_active: bool = False
+        # The rows read by batch_write's preload, so the refresh running
+        # inside the batch can take the current picks without a second query.
+        self._batch_preload: Optional[Dict[int, Dict[str, Any]]] = None
         # Shows whose Kodi-backed display properties were actually re-read by
         # the most recent get_ondeck_bulk(refresh_display=True). Reset at the
         # start of every such call. See last_refreshed_show_ids.
@@ -615,6 +638,27 @@ class SharedDatabaseStorage(StorageBackend):
         # pass stale/non-library ids here, and do not reintroduce a clear.
         return data, revision
     
+    def get_current_picks(self, show_ids: List[int]) -> Optional[Dict[int, int]]:
+        """The shared rows' next episodes; None when they cannot be read."""
+        rows = self._batch_preload
+        if rows is None:
+            try:
+                rows, _ = self._db.get_show_tracking_bulk_with_rev(show_ids)
+            except Exception as e:
+                log.warning(
+                    "Could not read current picks from shared DB",
+                    event="storage.picks_read_error",
+                    error=str(e),
+                    count=len(show_ids),
+                )
+                return None
+        picks: Dict[int, int] = {}
+        for show_id in show_ids:
+            episode_id = (rows.get(show_id) or {}).get('ondeck_episode_id')
+            if episode_id is not None:
+                picks[show_id] = int(episode_id)
+        return picks
+
     def set_ondeck(self, show_id: int, data: Dict[str, Any]) -> None:
         """
         Store ondeck data with atomic revision increment.
@@ -720,6 +764,7 @@ class SharedDatabaseStorage(StorageBackend):
             return
         
         self._batch_active = True
+        self._batch_preload = preload_data
         try:
             with self._db.batch_write(
                 preload=preload_data, current_rev=current_rev
@@ -727,6 +772,7 @@ class SharedDatabaseStorage(StorageBackend):
                 yield
         finally:
             self._batch_active = False
+            self._batch_preload = None
             final_rev = self._db.batch_final_rev
             if final_rev is not None:
                 WINDOW.setProperty(PROP_SYNC_REV, str(final_rev))
