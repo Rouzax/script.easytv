@@ -60,6 +60,7 @@ from resources.lib.constants import (
     PROP_SHARED_DB_NAME,
     PROP_SHARED_DB_TABLE_PREFIX,
     PROP_SYNC_REV,
+    PROPERTY_PREFIX,
     SETTING_MULTI_INSTANCE_SYNC,
 )
 from resources.lib.data.queries import build_episode_details_query
@@ -78,9 +79,6 @@ class SyncResult:
 
 # Window for storing properties
 WINDOW = xbmcgui.Window(KODI_HOME_WINDOW_ID)
-
-# Property prefix for EasyTV window properties
-PROPERTY_PREFIX = "EasyTV"
 
 def _build_property_key(show_id: Union[int, str], prop_name: str) -> str:
     """Build a window property key for a show."""

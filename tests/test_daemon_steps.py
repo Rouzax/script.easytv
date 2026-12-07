@@ -19,6 +19,7 @@ def daemon(monkeypatch):
     d._check_playback_position = MagicMock()
     d._handle_playback_abandoned = MagicMock()
     d._window.getProperty.return_value = ''
+    d._random_pick_recorder = MagicMock()
     monkeypatch.setattr(daemon_mod.xbmc, "Player", lambda: MagicMock(isPlayingVideo=lambda: False))
     return d
 
@@ -85,3 +86,18 @@ def test_each_step_has_its_own_log_interval(daemon, monkeypatch):
 
     assert len(_exception_logs(daemon, "shared_db_sync")) == 1
     assert len(_exception_logs(daemon, "force_sync")) == 1
+
+
+def test_random_picks_are_recorded_last_each_tick(daemon, monkeypatch):
+    # Last, so the file sees every pick this tick moved (refresh, reshuffle,
+    # the switch to the next episode).
+    daemon._settings.random_order_shows = [5, 9]
+    steps = []
+    run_step = daemon._run_step
+    monkeypatch.setattr(daemon, "_run_step",
+                        lambda name, fn: (steps.append(name), run_step(name, fn)))
+
+    daemon._process_events()
+
+    assert steps[-1] == "random_picks"
+    daemon._random_pick_recorder.record.assert_called_once_with([5, 9])

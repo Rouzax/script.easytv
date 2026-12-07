@@ -134,6 +134,7 @@ from resources.lib.data.queries import (
     get_shows_by_lastplayed_query,
     get_unwatched_shows_query,
 )
+from resources.lib.data.random_picks import RandomPickRecorder
 from resources.lib.data.shows import (
     extract_showids_from_playlist,
     fetch_show_episode_data,
@@ -324,6 +325,7 @@ class ServiceDaemon:
         # Initialize state
         self._state = ServiceState()
         self._settings = ServiceSettings()
+        self._random_pick_recorder = RandomPickRecorder()
         self._position_check_count = 0
         self._initial_limit = INITIAL_LOOP_LIMIT
         
@@ -536,10 +538,16 @@ class ServiceDaemon:
             self._run_step("episode_playback", self._process_playing_episode)
             self._run_step("playback_position", self._process_playback_position)
             self._run_step("playback_abandoned", self._process_playback_abandoned)
+            # Last, so the file sees every pick this tick moved.
+            self._run_step("random_picks", self._record_random_picks)
         finally:
             # Reset per-cycle state
             self._player._playing_showid = False
             self._is_random_show = False
+
+    def _record_random_picks(self) -> None:
+        """Keep random_picks.json in step with this box's random-order picks."""
+        self._random_pick_recorder.record(self._settings.random_order_shows)
 
     def _is_video_playing(self) -> bool:
         """Whether any video is playing right now.
