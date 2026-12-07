@@ -15,7 +15,10 @@ Extracted from service.py as part of modularization.
 
 Logging:
     Module: library_monitor
-    Events: None (debug/info logging only, no formal events)
+    Events:
+        - settings.reload_error (ERROR): A settings reload raised
+        - library.notification_error (ERROR): Handling a library
+          notification raised
 """
 from __future__ import annotations
 
@@ -92,7 +95,14 @@ class LibraryMonitor(xbmc.Monitor):
     
     def onSettingsChanged(self) -> None:
         """Handle settings changes by triggering a reload."""
-        self._on_settings_changed()
+        try:
+            self._on_settings_changed()
+        except Exception:
+            # Kodi would only print the traceback to kodi.log; log it with the
+            # rest of EasyTV's events. The reload is retried on the next
+            # settings change.
+            self._log.exception("Settings reload failed",
+                                event="settings.reload_error")
     
     def onScanStarted(self, library: str) -> None:
         """
@@ -159,6 +169,15 @@ class LibraryMonitor(xbmc.Monitor):
         return False
     
     def onNotification(self, _sender: str, method: str, data: str) -> None:
+        """Handle Kodi notifications; see _handle_notification."""
+        try:
+            self._handle_notification(method, data)
+        except Exception:
+            self._log.exception("Library notification handling failed",
+                                event="library.notification_error",
+                                method=method)
+
+    def _handle_notification(self, method: str, data: str) -> None:
         """
         Handle Kodi notifications.
         
@@ -167,7 +186,6 @@ class LibraryMonitor(xbmc.Monitor):
         - Episodes marked as unwatched: Refreshes show tracking
         
         Args:
-            _sender: The notification sender (unused, required by Kodi API).
             method: The notification method/type.
             data: JSON string with notification data.
         """
