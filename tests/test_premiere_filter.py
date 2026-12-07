@@ -348,3 +348,69 @@ class TestInProgressSetDrivesTheRandomCarveOut:
         )
 
         assert _check_premiere_exclusion(1, ['t1'], config) is False
+
+
+class TestServedInProgressEpisodeIsJudged:
+    """The filter judges the episode actually queued, not the on-deck one.
+
+    The start-partials path serves a show's part-watched episode, which for a
+    random-order show is usually not the on-deck pick. Reading the on-deck
+    EpisodeNo there drops a part-watched regular episode under Skip whenever
+    the on-deck pick happens to be a premiere, and lets a part-watched regular
+    episode into a premieres-only list.
+    """
+
+    def test_skip_keeps_served_regular_episode_behind_premiere_ondeck(self, patch_window):
+        patch_window({1: 's01e01'})
+        config = RandomPlaylistConfig(premieres=PREMIERE_SKIP, season_premieres=PREMIERE_SKIP)
+        candidates = ['t1']
+
+        excluded = _check_premiere_exclusion(
+            1, candidates, config, inprogress_ids=set(), ondeck_ids={1: 501},
+            served_in_progress=(3, 4))
+
+        assert excluded is False
+        assert candidates == ['t1']
+
+    def test_skip_keeps_served_in_progress_premiere(self, patch_window):
+        # The served episode is part-watched by definition, so the documented
+        # in-progress exception to Skip applies to it.
+        patch_window({1: 's02e05'})
+        config = RandomPlaylistConfig(premieres=PREMIERE_SKIP, season_premieres=PREMIERE_SKIP)
+
+        assert _check_premiere_exclusion(
+            1, ['t1'], config, inprogress_ids=set(), ondeck_ids={1: 501},
+            served_in_progress=(1, 1)) is False
+
+    def test_series_only_excludes_served_regular_episode(self, patch_window):
+        patch_window({1: 's01e01'})
+        config = RandomPlaylistConfig(premieres=PREMIERE_ONLY, season_premieres=PREMIERE_MIX_IN)
+        candidates = ['t1']
+
+        excluded = _check_premiere_exclusion(
+            1, candidates, config, inprogress_ids=set(), ondeck_ids={1: 501},
+            served_in_progress=(3, 4))
+
+        assert excluded is True
+        assert candidates == []
+
+    def test_season_only_keeps_served_season_premiere(self, patch_window):
+        patch_window({1: 's02e05'})
+        config = RandomPlaylistConfig(premieres=PREMIERE_MIX_IN, season_premieres=PREMIERE_ONLY)
+
+        assert _check_premiere_exclusion(
+            1, ['t1'], config, served_in_progress=(2, 1)) is False
+
+    def test_season_only_excludes_served_series_premiere_of_skipped_type(self, patch_window):
+        patch_window({1: 's02e01'})
+        config = RandomPlaylistConfig(premieres=PREMIERE_SKIP, season_premieres=PREMIERE_ONLY)
+
+        assert _check_premiere_exclusion(
+            1, ['t1'], config, served_in_progress=(1, 1)) is True
+
+    def test_without_served_episode_the_ondeck_one_is_judged(self, patch_window):
+        patch_window({1: 's01e01'})
+        config = RandomPlaylistConfig(premieres=PREMIERE_SKIP, season_premieres=PREMIERE_MIX_IN)
+
+        assert _check_premiere_exclusion(
+            1, ['t1'], config, inprogress_ids=set(), ondeck_ids={1: 501}) is True

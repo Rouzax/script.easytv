@@ -801,6 +801,7 @@ def _check_premiere_exclusion(
     config: RandomPlaylistConfig,
     inprogress_ids: Optional[set] = None,
     ondeck_ids: Optional[dict] = None,
+    served_in_progress: Optional[Tuple[int, int]] = None,
 ) -> bool:
     """
     Check if episode should be excluded due to premiere settings.
@@ -818,6 +819,9 @@ def _check_premiere_exclusion(
             property, which a peer's partial watch leaves stale because the
             bookmark moves while the on-deck episode does not.
         ondeck_ids: show_id -> on-deck episode id, needed to test membership.
+        served_in_progress: (season, episode) of the part-watched episode the
+            start-partials path is queuing in place of the on-deck one. That
+            episode is the one judged, and it counts as in progress.
 
     Returns:
         True if episode should be excluded, False otherwise.
@@ -829,17 +833,20 @@ def _check_premiere_exclusion(
     if not only_mode and config.premieres == PREMIERE_MIX_IN and config.season_premieres == PREMIERE_MIX_IN:
         return False
 
-    episode_no = WINDOW.getProperty(f"EasyTV.{show_id}.EpisodeNo")
-    if not episode_no:
-        # Can't determine episode type; exclude in ONLY mode, keep otherwise
-        return _remove_candidate(show_id, candidate_list) if only_mode else False
+    if served_in_progress is not None:
+        season_num, episode_num = served_in_progress
+    else:
+        episode_no = WINDOW.getProperty(f"EasyTV.{show_id}.EpisodeNo")
+        if not episode_no:
+            # Can't determine episode type; exclude in ONLY mode, keep otherwise
+            return _remove_candidate(show_id, candidate_list) if only_mode else False
 
-    # Parse episode number (format: 's01e01', 's02e05', etc.)
-    try:
-        season_num = int(episode_no[1:3])
-        episode_num = int(episode_no[4:6])
-    except (ValueError, IndexError):
-        return _remove_candidate(show_id, candidate_list) if only_mode else False
+        # Parse episode number (format: 's01e01', 's02e05', etc.)
+        try:
+            season_num = int(episode_no[1:3])
+            episode_num = int(episode_no[4:6])
+        except (ValueError, IndexError):
+            return _remove_candidate(show_id, candidate_list) if only_mode else False
 
     is_premiere = (episode_num == 1)
 
@@ -851,8 +858,9 @@ def _check_premiere_exclusion(
     # Excluded in only_mode: an allowed premiere is kept there regardless of
     # resume state, so the override could only ever admit a premiere of the
     # type the user excluded.
-    if is_premiere and not only_mode and _show_is_in_progress(
-            show_id, inprogress_ids, ondeck_ids):
+    if is_premiere and not only_mode and (
+            served_in_progress is not None
+            or _show_is_in_progress(show_id, inprogress_ids, ondeck_ids)):
         return False
 
     if only_mode:
@@ -1363,6 +1371,15 @@ def build_random_playlist(
             outer_timer.mark("partial_priority")
         
         # Busy indicator now closed - ready for playlist building
+
+        # (season, episode) of each part-watched episode the partials path will
+        # queue, so the premiere filter judges that episode rather than the
+        # show's on-deck one (they differ for random-order shows).
+        partial_numbers: Dict[int, Tuple[int, int]] = {
+            int(showid): (int(season), int(episode))
+            for _, showid, season, episode, epid in partial_episodes
+            if partial_episode_map.get(int(showid)) == int(epid)
+        }
         
         # Both mode with multiple_shows uses lazy queue for on-deck progression
         # This allows the same show to appear multiple times with its on-deck
@@ -1446,10 +1463,17 @@ def build_random_playlist(
                     continue
                 
                 # Check premiere exclusion
+                served_partial = (
+                    partial_numbers.get(candidate_id)
+                    if not is_multi
+                    and partial_episode_map.get(candidate_id) == episode_id
+                    else None
+                )
                 if _check_premiere_exclusion(
                         candidate_id, candidate_list, config,
                         inprogress_ids=inprogress_ids,
-                        ondeck_ids=ondeck_ids):
+                        ondeck_ids=ondeck_ids,
+                        served_in_progress=served_partial):
                     continue
                 
                 # Add episode to playlist
