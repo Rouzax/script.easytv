@@ -334,13 +334,18 @@ class PlaybackMonitor(xbmc.Player):
             now_playing_show_id not in random_order_shows and 
             self._pl_running_local != 'true'):
             # Refresh from shared storage if stale (multi-instance sync)
-            # This ensures we use fresh ondeck data before warning about missed episodes
+            # This ensures we use fresh ondeck data before warning about missed episodes.
+            # refresh_display: the warning names the episode from Season/Episode,
+            # which a plain refresh leaves on the old on-deck episode when a peer
+            # has moved it on, so the dialog would offer one episode by the
+            # number of another.
             storage = get_storage()
             if storage.needs_refresh():
                 self._log.debug("Cache stale, refreshing before previous episode check",
                                event="playback.refresh", show_id=now_playing_show_id)
                 try:
-                    _, revision = storage.get_ondeck_bulk([now_playing_show_id])
+                    _, revision = storage.get_ondeck_bulk(
+                        [now_playing_show_id], refresh_display=True)
                     storage.mark_refreshed(revision)
                 except Exception as e:
                     self._log.warning("Refresh failed, using cached data",

@@ -123,3 +123,32 @@ class TestPendingDeferralReset:
         assert monitor._pending_missed_check is None
         assert monitor._pending_resume_seek is None
         assert monitor._pending_movie_random_start is False
+
+
+class TestMissedCheckRefreshesDisplayProps:
+    """The pre-check sync refresh must bring Season/Episode along.
+
+    The warning reads EpisodeID and ondeck_list (which ep to offer) plus
+    Season/Episode (what to call it). A plain shared-DB refresh rewrites only
+    the first two, so after a peer advanced the on-deck episode the dialog
+    named the old episode while Yes played the new one.
+    """
+
+    def test_stale_cache_refresh_includes_display_properties(self):
+        monitor = _make_monitor()
+        monitor._ep_details = {'item': {
+            'id': 16, 'tvshowid': 7, 'season': 1, 'episode': 5,
+            'showtitle': 'Barry', 'type': 'episode'}}
+        settings = MagicMock(previous_episode_check=True,
+                             playlist_notifications=False,
+                             resume_partials_tv=False)
+        storage = MagicMock()
+        storage.needs_refresh.return_value = True
+        storage.get_ondeck_bulk.return_value = ({}, 3)
+
+        with patch('resources.lib.service.playback_monitor.get_storage',
+                   return_value=storage):
+            monitor._handle_episode_playback(settings)
+
+        storage.get_ondeck_bulk.assert_called_once_with([7], refresh_display=True)
+        assert monitor._pending_missed_check == (7, 16, 'Barry')
