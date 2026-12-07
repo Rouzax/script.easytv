@@ -101,7 +101,6 @@ from resources.lib.constants import (
     # Smart playlist format version
     PLAYLIST_FORMAT_VERSION,
     POSITION_CHECK_INTERVAL_TICKS,
-    PREMIERE_MIX_IN,
     PROP_FORCE_SYNC,
     # Playlist continuation
     PROP_PLAYLIST_CONFIG,
@@ -1340,39 +1339,15 @@ class ServiceDaemon:
         
         # Import here to avoid potential circular imports at module level
         from resources.lib.playback.random_player import (
-            RandomPlaylistConfig,
             build_random_playlist,
+            deserialize_playlist_config,
         )
-        
-        # Reconstruct the config and population
+
         population = playlist_state.get('population', {'none': ''})
         random_order_shows = playlist_state.get('random_order_shows', [])
-        config_dict = playlist_state.get('config', {})
+        config = deserialize_playlist_config(playlist_state.get('config', {}))
         addon_id = playlist_state.get('addon_id')
-        
-        # Build config from stored dict
-        config = RandomPlaylistConfig(
-            length=config_dict.get('length', 10),
-            playlist_content=config_dict.get('playlist_content', 1),
-            episode_selection=config_dict.get('episode_selection', 0),
-            movie_selection=config_dict.get('movie_selection', 0),
-            movie_chance=config_dict.get('movie_chance', 25),
-            start_partials_tv=config_dict.get('start_partials_tv', True),
-            start_partials_movies=config_dict.get('start_partials_movies', True),
-            premieres=config_dict.get('premieres', PREMIERE_MIX_IN),
-            season_premieres=config_dict.get('season_premieres', PREMIERE_MIX_IN),
-            multiple_shows=config_dict.get('multiple_shows', False),
-            sort_by=config_dict.get('sort_by', 0),
-            sort_reverse=config_dict.get('sort_reverse', False),
-            language=config_dict.get('language', 'English'),
-            movie_playlist=config_dict.get('movie_playlist'),
-            unwatched_ratio=config_dict.get('unwatched_ratio', 50),
-            duration_filter_enabled=config_dict.get('duration_filter_enabled', False),
-            duration_min=config_dict.get('duration_min', 0),
-            duration_max=config_dict.get('duration_max', 0),
-            allowed_show_ids=config_dict.get('allowed_show_ids'),
-        )
-        
+
         # Rebuild the playlist
         build_random_playlist(
             population=population,

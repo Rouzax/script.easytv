@@ -29,7 +29,7 @@ from __future__ import annotations
 import ast
 import json
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 import xbmc
@@ -219,6 +219,22 @@ def _serialize_playlist_config(config: RandomPlaylistConfig) -> Dict[str, Any]:
         'allowed_show_ids': (sorted(config.allowed_show_ids)
                              if config.allowed_show_ids is not None else None),
     }
+
+
+def deserialize_playlist_config(stored: Dict[str, Any]) -> RandomPlaylistConfig:
+    """
+    Rebuild a RandomPlaylistConfig stored by _serialize_playlist_config.
+
+    Built from the dataclass fields rather than a list of its own, so a field
+    added to the config cannot be dropped when a playlist is continued. Keys
+    missing from an older stored config take the field's default; keys no
+    field has any more are ignored.
+    """
+    known = {f.name for f in fields(RandomPlaylistConfig)}
+    values = {k: v for k, v in stored.items() if k in known}
+    if values.get('allowed_show_ids') is not None:
+        values['allowed_show_ids'] = set(values['allowed_show_ids'])
+    return RandomPlaylistConfig(**values)
 
 
 def _fetch_movies(
