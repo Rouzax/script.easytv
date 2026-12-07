@@ -566,6 +566,7 @@ def _process_tv_candidate(
     logger: StructuredLogger,
     partial_episode_map: Optional[Dict[int, int]] = None,
     clone_mode: bool = False,
+    premiere_blocked: Optional[Dict[int, int]] = None,
 ) -> Tuple[Optional[int], bool]:
     """
     Process a TV show candidate for playlist addition.
@@ -583,12 +584,16 @@ def _process_tv_candidate(
         clone_mode: When True, resolves the first-episode pick from the
             show's ondeck_list / offdeck_list broadcast pools instead of
             reading the service's pre-cached EpisodeID window property.
+        premiere_blocked: Shows whose next unwatched episode the premiere
+            settings rule out (see _plan_premieres); Both mode serves them
+            reruns only.
 
     Returns:
         Tuple of (episode_id, is_multi_episode) or (None, False) if skipped.
     """
     candidate_tag = f't{show_id}'
-    
+    ondeck_blocked = premiere_blocked is not None and show_id in premiere_blocked
+
     if show_id in added_ep_dict:
         # Show already added to playlist
         if config.multiple_shows:
@@ -642,7 +647,8 @@ def _process_tv_candidate(
                 
                 # Get on-deck episode ID from window property (may still be available)
                 ondeck_id_str = WINDOW.getProperty(f"EasyTV.{show_id}.EpisodeID")
-                ondeck_available = bool(ondeck_id_str) and not state.get('ondeck_used', False)
+                ondeck_available = (bool(ondeck_id_str) and not ondeck_blocked
+                                    and not state.get('ondeck_used', False))
                 ondeck_id = int(ondeck_id_str) if ondeck_id_str else None
                 
                 # Get watched exclusion list
@@ -728,6 +734,7 @@ def _process_tv_candidate(
             else:
                 episode_id_str = WINDOW.getProperty(f"EasyTV.{show_id}.EpisodeID")
                 has_unwatched = bool(episode_id_str)
+            has_unwatched = has_unwatched and not ondeck_blocked
 
             # Use unwatched_ratio setting (0-100) to determine choice
             if has_unwatched and random.randint(1, 100) <= config.unwatched_ratio:
@@ -892,6 +899,64 @@ def _remove_candidate(show_id: int, candidate_list: List[str]) -> bool:
     return True
 
 
+def _plan_premieres(
+    candidate_list: List[str],
+    config: RandomPlaylistConfig,
+    inprogress_ids: Optional[set],
+    ondeck_ids: Dict[int, int],
+    served_partials: Dict[int, Tuple[int, int]],
+) -> Dict[int, int]:
+    """
+    Apply the premiere settings to every TV candidate before the build.
+
+    The settings judge a show's next unwatched episode, or the part-watched
+    one served in its place. A watched rerun starts no show or season, so
+    Skip never takes one away: a show whose next episode is a skipped
+    premiere stays in a Watched playlist, and in a Both playlist it offers
+    reruns only. Only still drops every show whose next episode is not an
+    allowed premiere, whatever is then picked from it.
+
+    Deciding once per show keeps the batch loop and the lazy queue in step,
+    and lets episodes after a show's first pick continue as they would in a
+    binge rather than being judged one by one.
+
+    Args:
+        candidate_list: Shuffled candidates; dropped shows are removed in place.
+        config: Playlist configuration.
+        inprogress_ids: Kodi's part-watched episode ids, for the carve-out.
+        ondeck_ids: show_id -> next unwatched episode id.
+        served_partials: show_id -> (season, episode) of the part-watched
+            episode the start-partials path serves first.
+
+    Returns:
+        show_id -> blocked next-episode id (0 when unknown) for Both-mode
+        shows that keep only their reruns.
+    """
+    blocked: Dict[int, int] = {}
+    if (config.premieres == PREMIERE_MIX_IN
+            and config.season_premieres == PREMIERE_MIX_IN):
+        return blocked
+    only_mode = (config.premieres == PREMIERE_ONLY
+                 or config.season_premieres == PREMIERE_ONLY)
+
+    for tag in [t for t in candidate_list if t.startswith('t')]:
+        try:
+            show_id = int(tag[1:])
+        except ValueError:
+            continue
+        served = served_partials.get(show_id)
+        if not _check_premiere_exclusion(
+                show_id, [], config, inprogress_ids=inprogress_ids,
+                ondeck_ids=ondeck_ids, served_in_progress=served):
+            continue
+        if (only_mode or served is not None
+                or config.episode_selection == EPISODE_SELECTION_UNWATCHED):
+            _remove_candidate(show_id, candidate_list)
+        elif config.episode_selection == EPISODE_SELECTION_BOTH:
+            blocked[show_id] = ondeck_ids.get(show_id, 0)
+    return blocked
+
+
 def _update_added_dict(
     show_id: int,
     added_ep_dict: dict,
@@ -1002,7 +1067,8 @@ def _build_lazy_queue_playlist(
     logger: StructuredLogger,
     partial_episode_map: Optional[Dict[int, int]] = None,
     addon_id: Optional[str] = None,
-    partial_candidates: Optional[List[str]] = None
+    partial_candidates: Optional[List[str]] = None,
+    premiere_blocked: Optional[Dict[int, int]] = None
 ) -> None:
     """
     Build a lazy queue playlist for Both mode.
@@ -1027,6 +1093,8 @@ def _build_lazy_queue_playlist(
             PlaylistSession for first-encounter serving.
         partial_candidates: Optional candidate tags prioritised as in-progress
             items, so they keep front-of-playlist priority over the mix roll.
+        premiere_blocked: show_id -> next unwatched episode the premiere
+            settings rule out (see _plan_premieres).
 
     Side Effects:
         - Creates PlaylistSession and saves to window property
@@ -1054,7 +1122,8 @@ def _build_lazy_queue_playlist(
             candidate_list=candidate_list.copy(),  # Copy to avoid mutation
             target_length=config.length,
             partial_episode_map=partial_episode_map,
-            partial_candidates=partial_candidates
+            partial_candidates=partial_candidates,
+            premiere_blocked=premiere_blocked
         )
         timer.mark("session_create")
         
@@ -1381,41 +1450,8 @@ def build_random_playlist(
             if partial_episode_map.get(int(showid)) == int(epid)
         }
         
-        # Both mode with multiple_shows uses lazy queue for on-deck progression
-        # This allows the same show to appear multiple times with its on-deck
-        # episode advancing naturally as content is watched (S02E05 -> S02E06 -> ...)
-        # NOTE: clone_mode random-order resolution does NOT apply on this lazy-queue
-        # path. Replenishment is handled by the service's playback monitor, which
-        # uses the shared EpisodeID cache. Per-clone random-order in BOTH +
-        # multiple_shows mode is a known v1 limitation.
-        if (config.episode_selection == EPISODE_SELECTION_BOTH and
-            config.multiple_shows and
-            config.playlist_content != CONTENT_MOVIES_ONLY):
-            log.debug("Using lazy queue for Both mode",
-                      event="playlist.lazy_queue_mode",
-                      candidates=len(candidate_list))
-            _build_lazy_queue_playlist(
-                population, random_order_shows, config, candidate_list, log,
-                partial_episode_map=partial_episode_map,
-                addon_id=addon_id,
-                partial_candidates=partial_candidate_tags
-            )
-            return
-        
-        # Budget tracking for mixed mode (movie_target computed above with log)
-        show_target = config.length - movie_target
-        movies_added = 0
-        shows_added = 0
-
-        # Main playlist building loop (batch mode for Unwatched/Watched/Both without multiple_shows)
-        # Candidates are ordered: partials first (priority sorted), then shuffled non-partials.
-        # Prioritised partials are served from the front; every other slot rolls
-        # its type against the remaining budget so movies mix through the
-        # playlist rather than filling the final slots.
-        partial_tag_set = set(partial_candidate_tags)
-
         # Kodi's live in-progress set, read once for the whole build. The
-        # premiere carve-out below needs it rather than each show's cached
+        # premiere carve-out needs it rather than each show's cached
         # Resume property, which a peer's partial watch leaves stale: the
         # bookmark moves while the on-deck episode does not, so nothing
         # invalidates it. Mirrors browse_mode, which must agree with this.
@@ -1435,6 +1471,43 @@ def build_random_playlist(
             else:
                 inprogress_ids = fetch_inprogress_episode_ids(log)
             ondeck_ids = _read_ondeck_episode_ids(candidate_list)
+        premiere_blocked = _plan_premieres(
+            candidate_list, config, inprogress_ids, ondeck_ids or {},
+            partial_numbers) if premiere_filtering else {}
+
+        # Both mode with multiple_shows uses lazy queue for on-deck progression
+        # This allows the same show to appear multiple times with its on-deck
+        # episode advancing naturally as content is watched (S02E05 -> S02E06 -> ...)
+        # NOTE: clone_mode random-order resolution does NOT apply on this lazy-queue
+        # path. Replenishment is handled by the service's playback monitor, which
+        # uses the shared EpisodeID cache. Per-clone random-order in BOTH +
+        # multiple_shows mode is a known v1 limitation.
+        if (config.episode_selection == EPISODE_SELECTION_BOTH and
+            config.multiple_shows and
+            config.playlist_content != CONTENT_MOVIES_ONLY):
+            log.debug("Using lazy queue for Both mode",
+                      event="playlist.lazy_queue_mode",
+                      candidates=len(candidate_list))
+            _build_lazy_queue_playlist(
+                population, random_order_shows, config, candidate_list, log,
+                partial_episode_map=partial_episode_map,
+                addon_id=addon_id,
+                partial_candidates=partial_candidate_tags,
+                premiere_blocked=premiere_blocked
+            )
+            return
+        
+        # Budget tracking for mixed mode (movie_target computed above with log)
+        show_target = config.length - movie_target
+        movies_added = 0
+        shows_added = 0
+
+        # Main playlist building loop (batch mode for Unwatched/Watched/Both without multiple_shows)
+        # Candidates are ordered: partials first (priority sorted), then shuffled non-partials.
+        # Prioritised partials are served from the front; every other slot rolls
+        # its type against the remaining budget so movies mix through the
+        # playlist rather than filling the final slots.
+        partial_tag_set = set(partial_candidate_tags)
 
         while count < config.length and candidate_list:
             iterations += 1
@@ -1457,23 +1530,10 @@ def build_random_playlist(
                     random_order_shows, config, log,
                     partial_episode_map=partial_episode_map,
                     clone_mode=clone_mode,
+                    premiere_blocked=premiere_blocked,
                 )
                 
                 if episode_id is None:
-                    continue
-                
-                # Check premiere exclusion
-                served_partial = (
-                    partial_numbers.get(candidate_id)
-                    if not is_multi
-                    and partial_episode_map.get(candidate_id) == episode_id
-                    else None
-                )
-                if _check_premiere_exclusion(
-                        candidate_id, candidate_list, config,
-                        inprogress_ids=inprogress_ids,
-                        ondeck_ids=ondeck_ids,
-                        served_in_progress=served_partial):
                     continue
                 
                 # Add episode to playlist

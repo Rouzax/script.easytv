@@ -313,6 +313,13 @@ When either setting is **Only**, the random playlist contains only premiere epis
 | Mix in | Only | All premieres (S01E01 + season premieres) |
 | Skip | Only | Season premieres only, to catch up on new seasons |
 
+The premiere settings look at each show's next unwatched episode, or at the part-watched episode a playlist starts with. Rewatching an episode starts no show or season, so with **Episode selection** set to **Watched** or **Both**:
+
+- **Skip** never removes a show's watched episodes. A show whose next episode is a skipped premiere still appears with reruns; in **Both** it offers only reruns until you move past that premiere.
+- **Only** keeps just the shows whose next episode is an allowed premiere. In **Watched** or **Both**, the episodes played from those shows may be reruns.
+
+When **Allow multiple episodes of same TV show** is on, a show is judged by its first episode only. Later episodes of that show continue from it, even into the next season.
+
 ---
 
 ## Random-Order Shows

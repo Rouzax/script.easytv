@@ -193,6 +193,9 @@ class PlaylistSession:
             genuinely in-progress episodes. Used for first-encounter serving.
         partial_candidates: Set of candidate tags prioritised as in-progress
             items, which keep front-of-playlist priority over the mix roll.
+        premiere_blocked: Map of show_id → next unwatched episode id that the
+            premiere settings rule out (0 when unknown). Those shows serve
+            reruns until their on-deck episode moves on.
     """
     
     def __init__(
@@ -206,7 +209,8 @@ class PlaylistSession:
         shows_state: Optional[Dict[int, Dict[str, Any]]] = None,
         movies_used: Optional[List[int]] = None,
         partial_episode_map: Optional[Dict[int, int]] = None,
-        partial_candidates: Optional[List[str]] = None
+        partial_candidates: Optional[List[str]] = None,
+        premiere_blocked: Optional[Dict[int, int]] = None
     ) -> None:
         """
         Initialize a PlaylistSession.
@@ -225,6 +229,8 @@ class PlaylistSession:
             partial_candidates: Optional candidate tags that were prioritised
                 as in-progress items, so they keep front-of-playlist priority
                 over the movie/TV mix roll
+            premiere_blocked: Optional map of show_id → on-deck episode id
+                the premiere settings rule out
         """
         self.active = True
         self.config = config
@@ -237,6 +243,7 @@ class PlaylistSession:
         self.movies_used = movies_used if movies_used is not None else []
         self.partial_episode_map = partial_episode_map or {}
         self.partial_candidates = set(partial_candidates or [])
+        self.premiere_blocked = premiere_blocked or {}
 
     @classmethod
     def create(
@@ -247,7 +254,8 @@ class PlaylistSession:
         candidate_list: List[str],
         target_length: int,
         partial_episode_map: Optional[Dict[int, int]] = None,
-        partial_candidates: Optional[List[str]] = None
+        partial_candidates: Optional[List[str]] = None,
+        premiere_blocked: Optional[Dict[int, int]] = None
     ) -> 'PlaylistSession':
         """
         Create a new playlist session.
@@ -266,6 +274,8 @@ class PlaylistSession:
                 shows with genuinely in-progress episodes
             partial_candidates: Optional candidate tags prioritised as
                 in-progress items
+            premiere_blocked: Optional map of show_id → on-deck episode id
+                the premiere settings rule out
 
         Returns:
             A new PlaylistSession instance
@@ -282,7 +292,8 @@ class PlaylistSession:
             shows_state={},
             movies_used=[],
             partial_episode_map=partial_episode_map,
-            partial_candidates=partial_candidates
+            partial_candidates=partial_candidates,
+            premiere_blocked=premiere_blocked
         )
         
         session.save()
@@ -333,7 +344,10 @@ class PlaylistSession:
             partial_episode_map=cls._deserialize_partial_map(
                 data.get('partial_episode_map', {})
             ),
-            partial_candidates=data.get('partial_candidates', [])
+            partial_candidates=data.get('partial_candidates', []),
+            premiere_blocked=cls._deserialize_partial_map(
+                data.get('premiere_blocked', {})
+            )
         )
         
         log.debug("Lazy queue session loaded",
@@ -367,7 +381,9 @@ class PlaylistSession:
     @staticmethod
     def _deserialize_partial_map(data: Any) -> Dict[int, int]:
         """
-        Deserialize partial_episode_map from JSON (string keys/values to int).
+        Deserialize a show_id → episode_id map from JSON (string keys to int).
+
+        Used for partial_episode_map and premiere_blocked.
 
         JSON serialization converts int keys to strings, so we need to
         convert them back when loading.
@@ -406,6 +422,7 @@ class PlaylistSession:
             'movies_used': self.movies_used,
             'partial_episode_map': self.partial_episode_map,
             'partial_candidates': sorted(self.partial_candidates),
+            'premiere_blocked': self.premiere_blocked,
         }
         
         WINDOW.setProperty(PROP_LAZY_QUEUE_SESSION, json.dumps(data))
@@ -647,6 +664,13 @@ class PlaylistSession:
                       old_ondeck=last_ondeck,
                       new_ondeck=current_ondeck_id)
         
+        # A premiere the settings rule out stays unavailable until the on-deck
+        # moves past it; what follows is a continuation, not a new start (see
+        # random_player._plan_premieres).
+        blocked_id = self.premiere_blocked.get(show_id)
+        if blocked_id is not None and blocked_id in (0, current_ondeck_id):
+            current_ondeck_id = None
+
         # Determine if on-deck is available
         ondeck_available = current_ondeck_id is not None
         
