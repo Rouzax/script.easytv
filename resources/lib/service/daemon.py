@@ -541,6 +541,15 @@ class ServiceDaemon:
             self._player._playing_showid = False
             self._is_random_show = False
 
+    def _is_video_playing(self) -> bool:
+        """Whether any video is playing right now.
+
+        Not ``_player._playing_showid``: that flag is set once on AV start
+        and cleared at the end of every tick, so it cannot tell whether
+        playback is still going.
+        """
+        return bool(self._player and self._player.isPlayingVideo())
+
     def _run_step(self, step: str, fn: Callable[[], None]) -> None:
         """Run one tick step, logging a failure without stopping the tick.
 
@@ -1041,14 +1050,16 @@ class ServiceDaemon:
             self._sync_tick_counter += 1
             if self._sync_tick_counter < SYNC_CHECK_INTERVAL_TICKS:
                 return
-        self._sync_tick_counter = 0
 
-        if self._player and self._player._playing_showid:
+        # Checked before the counter resets, so a check skipped for playback
+        # runs on the first idle tick instead of five minutes later.
+        if self._is_video_playing():
             self._log.debug(
                 "Skipping shared DB sync (playback active)",
                 event="sync.daemon_skip_playback",
             )
             return
+        self._sync_tick_counter = 0
 
         storage = get_storage()
         if not isinstance(storage, SharedDatabaseStorage):
