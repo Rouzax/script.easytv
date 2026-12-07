@@ -568,6 +568,12 @@ EASYTV_SCHEMA_VERSION = 2
 EASYTV_DB_BACKOFF_SECONDS = 30
 # Migration lock TTL for crash recovery (minutes)
 EASYTV_MIGRATION_LOCK_TTL_MINUTES = 5
+# Shared DB socket timeouts (seconds). The service talks to the database on
+# its own loop thread, and pymysql waits forever on a read or write by
+# default, so a server that accepts the connection but stops answering would
+# freeze the service. The I/O limit sits well above EasyTV's slowest query.
+SHARED_DB_CONNECT_TIMEOUT_S = 5
+SHARED_DB_IO_TIMEOUT_S = 30
 # Default Kodi video database base name
 KODI_DEFAULT_VIDEO_DB_NAME = "MyVideos"
 

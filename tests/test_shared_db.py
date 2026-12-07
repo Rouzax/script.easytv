@@ -580,3 +580,30 @@ class TestSetShowTrackingChangeDetection:
         db.set_show_tracking(387, self._payload(ondeck_episode_id=4154))
 
         mock_cursor.execute.assert_called_once()
+
+
+class TestConnectTimeouts:
+    """A half-dead database server must not hang the service thread."""
+
+    def test_connect_sets_connect_read_and_write_timeouts(self):
+        from resources.lib.constants import (
+            SHARED_DB_CONNECT_TIMEOUT_S,
+            SHARED_DB_IO_TIMEOUT_S,
+        )
+        from resources.lib.data.shared_db import SharedDatabase
+
+        db = SharedDatabase()
+        db._config = {"host": "db", "port": 3306, "user": "u", "password": "p"}
+        db._schema_initialized = True  # connection settings only
+        fake = MagicMock()
+        with patch.dict(sys.modules, {"pymysql": fake}):
+            db._connect()
+
+        kwargs = fake.connect.call_args.kwargs
+        assert kwargs["connect_timeout"] == SHARED_DB_CONNECT_TIMEOUT_S
+        assert kwargs["read_timeout"] == SHARED_DB_IO_TIMEOUT_S
+        assert kwargs["write_timeout"] == SHARED_DB_IO_TIMEOUT_S
+        # pymysql's own defaults are a 10 s connect timeout and none at all
+        # for reads and writes.
+        assert 0 < SHARED_DB_CONNECT_TIMEOUT_S <= 10
+        assert 0 < SHARED_DB_IO_TIMEOUT_S

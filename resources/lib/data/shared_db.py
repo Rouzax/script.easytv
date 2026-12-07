@@ -67,6 +67,8 @@ from resources.lib.constants import (
     KODI_HOME_WINDOW_ID,
     PROP_SHARED_DB_NAME,
     PROP_SHARED_DB_TABLE_PREFIX,
+    SHARED_DB_CONNECT_TIMEOUT_S,
+    SHARED_DB_IO_TIMEOUT_S,
 )
 from resources.lib.utils import get_logger, log_timing
 
@@ -428,7 +430,10 @@ class SharedDatabase:
             user=self._config['user'],
             password=self._config['password'],
             charset='utf8mb4',
-            autocommit=False
+            autocommit=False,
+            connect_timeout=SHARED_DB_CONNECT_TIMEOUT_S,
+            read_timeout=SHARED_DB_IO_TIMEOUT_S,
+            write_timeout=SHARED_DB_IO_TIMEOUT_S,
         )
         
         log.info("Connected to database",
