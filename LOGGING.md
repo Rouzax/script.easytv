@@ -365,14 +365,14 @@ point, so it is logged as a `branch` field:
 
 | Branch | Meaning |
 |--------|---------|
-| `skipped_synced` | `SyncedAt == updated_at`, treated as already current, no Kodi call |
-| `first_encounter` | No marker yet but props already match the DB on-deck, marker seeded, no Kodi call |
+| `skipped_synced` | `SyncedAt == updated_at`, treated as already current, no Kodi call. A full refresh (at startup or after a library scan) sets `SyncedAt` for every row it found unchanged |
+| `first_encounter` | No marker yet but props already match the DB on-deck: resume and percentage re-read from Kodi, marker seeded |
 | `display_refresh` | On-deck changed elsewhere, full episode refresh from Kodi |
 | `resume_refresh` | Same episode, row changed, resume and percentage re-read from Kodi |
 | `refresh_failed` | A Kodi query failed, previous properties kept |
 
 Only the refreshing branches emit a per-show `storage.refresh_show` line;
-the two no-op branches appear as counts in `storage.refresh_summary`, so a
+`skipped_synced` and `first_encounter` appear as counts in `storage.refresh_summary`, so a
 200-show browse stays at one line. A show that repeatedly reports
 `skipped_synced` while its progress looks stale means `updated_at` is not
 advancing on the writing instance.

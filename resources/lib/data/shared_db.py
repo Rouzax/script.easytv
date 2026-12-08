@@ -94,7 +94,7 @@ WINDOW = xbmcgui.Window(KODI_HOME_WINDOW_ID)
 SLOW_WRITE_THRESHOLD_MS = 50
 
 
-def _tracking_fields(data: Dict[str, Any]) -> Tuple[Any, ...]:
+def tracking_fields(data: Dict[str, Any]) -> Tuple[Any, ...]:
     """The fields that decide whether a show's row needs rewriting.
 
     Uses the same defaults the upsert applies, so a payload that omits an
@@ -248,8 +248,8 @@ class SharedDatabase:
         Individual DEBUG logs are suppressed unless the operation is slow
         (≥50ms) or errors.
         
-        When preload is provided, writes are skipped if ondeck_episode_id
-        matches the existing value (no actual change).
+        When preload is provided, a write is skipped when its tracking
+        fields (see tracking_fields) match the preloaded row.
         
         After the context exits, batch_final_rev contains the new global
         revision (or None if no writes occurred).
@@ -1211,7 +1211,7 @@ class SharedDatabase:
         # affect playback and callers do not always carry them.
         if self._batch_active and self._batch_preload is not None:
             existing = self._batch_preload.get(show_id)
-            if existing and _tracking_fields(existing) == _tracking_fields(data):
+            if existing and tracking_fields(existing) == tracking_fields(data):
                 self._batch_stats['skipped'] += 1
                 return self._batch_current_rev
         

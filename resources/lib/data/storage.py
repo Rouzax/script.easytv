@@ -668,6 +668,8 @@ class SharedDatabaseStorage(StorageBackend):
         
         In batch mode, the per-write revision update is skipped — the
         batch_write() context manager updates the revision once on exit.
+        A batch write whose row was unchanged also records the row's
+        updated_at as the show's SyncedAt marker.
         """
         # Atomic: write data + increment rev, returns new revision
         # (In batch mode: returns sentinel rev, real rev set by batch_write)
@@ -679,6 +681,18 @@ class SharedDatabaseStorage(StorageBackend):
         # Update local revision (skip in batch mode — handled by batch_write)
         if not self._batch_active:
             WINDOW.setProperty(PROP_SYNC_REV, str(new_rev))
+            return
+
+        # The batch read this row and found it unchanged, so this instance's
+        # properties for the show are current as of the row's updated_at.
+        # Recording it lets a later stale open skip the show: window
+        # properties do not survive a Kodi restart, and without the marker
+        # every show costs a Kodi resume query on the first stale open.
+        from resources.lib.data.shared_db import tracking_fields
+        row = (self._batch_preload or {}).get(show_id) or {}
+        updated_at = str(row.get('updated_at') or '')
+        if updated_at and tracking_fields(row) == tracking_fields(data):
+            WINDOW.setProperty(_build_property_key(show_id, "SyncedAt"), updated_at)
     
     def needs_refresh(self) -> bool:
         """

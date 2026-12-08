@@ -212,3 +212,51 @@ class TestRandomOrderKeepsPick:
                                         picks={SHOW: 102}, bulk=False, random_order=())
         storage.get_current_picks.assert_not_called()
         assert call.args[0] == 101
+
+
+# ---------------------------------------------------------------------------
+# TestBulkReadOrder
+# ---------------------------------------------------------------------------
+
+class TestBulkReadOrder:
+    """The bulk refresh reads the shared rows before Kodi's episodes.
+
+    Rows this refresh finds unchanged are marked current (SyncedAt). A peer
+    writes its row only after reading its new resume point from Kodi, so a
+    row read first can only describe Kodi state this box reads afterwards;
+    read the other way round, a peer's partial watch landing between the two
+    reads would be marked current with this box's older resume point.
+    """
+
+    def test_shared_rows_are_read_before_kodi_episodes(self, mocker, make_daemon):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+        order: List[str] = []
+
+        def fake_query(query, *_args):
+            if query.get("method") == "VideoLibrary.GetTVShows":
+                return {"tvshows": [{"tvshowid": SHOW, "year": 0}]}
+            order.append("kodi_episodes")
+            return {"episodes": _eps([101, 102])}
+
+        class _Batch:
+            def __enter__(self):
+                order.append("shared_rows")
+
+            def __exit__(self, *_exc):
+                return False
+
+        mocker.patch("resources.lib.service.daemon.json_query", side_effect=fake_query)
+        mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
+                     return_value={SHOW})
+        mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=True)
+        for name in ("load_duration_cache", "load_streamdetails_cache"):
+            mocker.patch(f"resources.lib.service.daemon.{name}", return_value={})
+        for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
+            mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
+        storage = mocker.MagicMock()
+        storage.batch_write.return_value = _Batch()
+        mocker.patch("resources.lib.service.daemon.get_storage", return_value=storage)
+
+        d.refresh_show_episodes(showids=[SHOW], bulk=True)
+
+        assert order[:2] == ["shared_rows", "kodi_episodes"]

@@ -1006,3 +1006,76 @@ class TestBatchWriteRecordsRevision:
                     raise RuntimeError("write failed")
         assert not [c for c in window.setProperty.call_args_list
                     if c.args and c.args[0] == PROP_SYNC_REV]
+
+
+class TestStartupBatchSeedsSyncedAt:
+    """A show the startup refresh found unchanged needs no re-read later.
+
+    Window properties do not survive a Kodi restart, so without a SyncedAt
+    marker every show is a "first encounter" on the first stale open, and
+    each one costs a Kodi resume query (about 18 s for 400 shows).
+    """
+
+    ROW = {'ondeck_episode_id': 11, 'ondeck_list': [11, 12], 'offdeck_list': [],
+           'watched_count': 1, 'unwatched_count': 2,
+           'updated_at': '2026-12-08 08:00:00'}
+
+    def _setup(self):
+        props: dict = {}
+        window = MagicMock()
+        window.getProperty.side_effect = lambda key: props.get(key, "")
+        window.setProperty.side_effect = lambda key, value: props.__setitem__(key, value)
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = ({5: dict(self.ROW)}, 7)
+        db.batch_final_rev = None
+        return SharedDatabaseStorage(db), db, window, props
+
+    @staticmethod
+    def _payload(**changes):
+        data = {k: v for k, v in TestStartupBatchSeedsSyncedAt.ROW.items()
+                if k != 'updated_at'}
+        data.update(changes)
+        return data
+
+    def test_unchanged_row_records_synced_at(self):
+        storage, _, window, props = self._setup()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                storage.set_ondeck(5, self._payload())
+        assert props.get("EasyTV.5.SyncedAt") == '2026-12-08 08:00:00'
+
+    def test_changed_row_records_no_synced_at(self):
+        storage, _, window, props = self._setup()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                storage.set_ondeck(5, self._payload(ondeck_episode_id=12))
+        assert "EasyTV.5.SyncedAt" not in props
+
+    def test_stale_open_after_startup_skips_the_kodi_query(self):
+        storage, _, window, props = self._setup()
+        with patch("resources.lib.data.storage.WINDOW", window), \
+                patch("resources.lib.data.storage.json_query") as query:
+            with storage.batch_write([5]):
+                storage.set_ondeck(5, self._payload())
+            storage.get_ondeck_bulk([5], refresh_display=True)
+        query.assert_not_called()
+
+    def test_row_rewritten_after_startup_is_read_again(self):
+        # Another box rewrote the row after this box's startup refresh: same
+        # episode, newer updated_at (a partial watch). The marker no longer
+        # matches, so the resume point is read from Kodi again.
+        storage, db, window, props = self._setup()
+        with patch("resources.lib.data.storage.WINDOW", window), \
+                patch("resources.lib.data.storage.json_query") as query:
+            with storage.batch_write([5]):
+                storage.set_ondeck(5, self._payload())
+            db.get_show_tracking_bulk_with_rev.return_value = (
+                {5: dict(self.ROW, updated_at='2026-12-08 09:00:00')}, 8)
+            storage.get_ondeck_bulk([5], refresh_display=True)
+        query.assert_called_once()
+
+    def test_write_outside_a_batch_records_no_marker(self):
+        storage, _, window, props = self._setup()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            storage.set_ondeck(5, self._payload())
+        assert "EasyTV.5.SyncedAt" not in props
