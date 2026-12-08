@@ -889,3 +889,32 @@ class TestSettingsSyncWiring:
             d._start_settings_sync()
         assert d._shared_settings is None
         d._log.exception.assert_called_once()
+
+
+class TestFreshAddonForSettingWrites:
+    """Kodi gives each Addon object its own copy of the settings, and a
+    write through one saves that whole copy: the service's startup object
+    would put back values written since (by settings sync or the user)."""
+
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_load_initial_settings_reads_and_writes_through_a_fresh_addon(self, mock_load):
+        from resources.lib.service import daemon as dmod
+        d = _make_daemon()
+        fresh = MagicMock()
+        with patch.object(dmod.xbmcaddon, 'Addon', return_value=fresh):
+            d.load_initial_settings()
+        assert mock_load.call_args.kwargs['addon'] is fresh
+
+    @patch('resources.lib.service.daemon.validate_show_selections')
+    def test_scan_cleanup_writes_through_a_fresh_addon(self, mock_validate):
+        from resources.lib.service import daemon as dmod
+        d = _make_daemon()
+        d._monitor = MagicMock()
+        d._monitor.consume_scan_update.return_value = True
+        d._all_shows_list = [1]
+        fresh = MagicMock()
+        with patch.object(dmod.xbmcaddon, 'Addon', return_value=fresh), \
+                patch.object(type(d), '_retrieve_all_show_ids'), \
+                patch.object(type(d), 'refresh_show_episodes'):
+            d._process_library_update()
+        assert mock_validate.call_args.args[1] is fresh

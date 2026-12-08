@@ -477,9 +477,10 @@ class ServiceDaemon:
         # Validate settings after library scan (removes orphaned show IDs)
         if self._all_shows_list:
             current_show_ids = set(self._all_shows_list)
+            # A fresh Addon: see load_initial_settings.
             validate_show_selections(
                 current_show_ids=current_show_ids,
-                addon=self._addon,
+                addon=xbmcaddon.Addon(),
                 logger=self._log
             )
         
@@ -634,8 +635,9 @@ class ServiceDaemon:
             )
             self._retrieve_all_show_ids()
             self.refresh_show_episodes(showids=self._all_shows_list, bulk=True)
+            # A fresh Addon: see load_initial_settings.
             validate_show_selections(
-                set(self._all_shows_list), self._addon, self._log
+                set(self._all_shows_list), xbmcaddon.Addon(), self._log
             )
 
     def _process_regenerate_request(self) -> None:
@@ -2430,10 +2432,14 @@ class ServiceDaemon:
         Called before initialize() to ensure settings are available
         for component creation.
         """
+        # A fresh Addon each time: Kodi gives every Addon object its own copy
+        # of the settings, and a write through one saves that whole copy, so
+        # the service's startup object would put back values written since
+        # (by settings sync, or the user in the settings dialog).
         self._settings = load_settings(
             firstrun=True,
             window=self._window,
-            addon=self._addon,
+            addon=xbmcaddon.Addon(),
             logger=self._log,
             on_add_random_show=self._add_to_shows_with_next_episodes,
             on_reshuffle_random_shows=self._reshuffle_random_order_shows,
