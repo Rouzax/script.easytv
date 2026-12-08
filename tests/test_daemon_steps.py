@@ -101,3 +101,22 @@ def test_random_picks_are_recorded_last_each_tick(daemon, monkeypatch):
 
     assert steps[-1] == "random_picks"
     daemon._random_pick_recorder.record.assert_called_once_with([5, 9])
+
+
+def test_a_shuffle_signal_does_not_move_random_order_picks(daemon):
+    # An older clone still sets this property; the pick must stay.
+    props = {
+        "EasyTV.random_order_shuffle": "true",
+        "EasyTV.5.ondeck_list": "[11, 12]",
+        "EasyTV.5.offdeck_list": "[13]",
+        "EasyTV.5.EpisodeID": "11",
+        "EasyTV.5.CountWatchedEps": "0",
+        "EasyTV.5.CountUnwatchedEps": "3",
+    }
+    daemon._window.getProperty.side_effect = lambda key: props.get(key, "")
+    daemon._settings.random_order_shows = [5]
+    daemon._episode_tracker = MagicMock()
+
+    daemon._process_events()
+
+    daemon._episode_tracker.cache_next_episode.assert_not_called()

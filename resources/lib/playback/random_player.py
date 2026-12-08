@@ -47,7 +47,6 @@ from resources.lib.constants import (
     PREMIERE_SKIP,
     PROP_PLAYLIST_CONFIG,
     PROP_PLAYLIST_RUNNING,
-    PROP_RANDOM_ORDER_SHUFFLE,
 )
 from resources.lib.data.queries import (
     build_add_episode_query,
@@ -1100,7 +1099,6 @@ def _build_lazy_queue_playlist(
         - Creates PlaylistSession and saves to window property
         - Adds initial buffer items to video playlist
         - Sets 'EasyTV.playlist_running' to 'true'
-        - Sets 'EasyTV.random_order_shuffle' to 'true'
         - Starts playlist playback via xbmc.Player
     """
     log = logger
@@ -1157,7 +1155,6 @@ def _build_lazy_queue_playlist(
         
         # Notify service that playlist is running
         WINDOW.setProperty(PROP_PLAYLIST_RUNNING, 'true')
-        WINDOW.setProperty(PROP_RANDOM_ORDER_SHUFFLE, 'true')
         
         # Also store config for playlist continuation (same as batch mode)
         playlist_state = {
@@ -1256,7 +1253,6 @@ def build_random_playlist(
     Side Effects:
         - Clears existing video playlist
         - Sets 'EasyTV.playlist_running' to 'true'
-        - Sets 'EasyTV.random_order_shuffle' to 'true'
         - Starts playlist playback via xbmc.Player
     """
     log = logger or _get_log()
@@ -1582,7 +1578,6 @@ def build_random_playlist(
         
         # Notify service that playlist is running
         WINDOW.setProperty(PROP_PLAYLIST_RUNNING, 'true')
-        WINDOW.setProperty(PROP_RANDOM_ORDER_SHUFFLE, 'true')
         
         # Store config for potential playlist continuation
         # Serialize config and population for regeneration
