@@ -1815,6 +1815,17 @@ class ServiceDaemon:
                 shared_storage.db.delete_show_tracking(list(to_delete))
                 storage.mark_refreshed(shared_storage.db.get_global_rev())
 
+            # Another instance wrote these shows while the batch ran, so their
+            # shared rows are newer than what this refresh derived and were
+            # left alone. Read each again from Kodi, which by now has that
+            # instance's change, so this box's properties match its row.
+            conflicts = storage.batch_conflicts() if bulk else set()
+            if conflicts:
+                self._log.info("Shows changed by another instance during refresh",
+                               event="sync.refresh_conflict",
+                               count=len(conflicts))
+                self.refresh_show_episodes(showids=sorted(conflicts))
+
             # Log processing breakdown
             if bulk:
                 self._log.debug(

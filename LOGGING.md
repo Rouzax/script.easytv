@@ -342,6 +342,7 @@ Database connection and operations.
 | `shareddb.validate_complete` | INFO | ID validation completed |
 | `shareddb.clear` | INFO | All sync data cleared |
 | `shareddb.clear_error` | ERROR | Failed to clear sync data |
+| `shareddb.write_conflict` | DEBUG | A full refresh left a show's row alone because another instance wrote it since the refresh read it. Field: `show_id` |
 
 ### storage Events (Logger: 'storage')
 
@@ -399,6 +400,7 @@ Multi-instance show synchronization and data management.
 | `sync.daemon_added` | INFO | Shows added to daemon from shared DB |
 | `sync.daemon_removed` | INFO | Shows removed from daemon per shared DB |
 | `sync.daemon_consumed` | INFO | Shows pulled from the shared DB for refresh (intent, not outcome: see `storage.refresh_summary` for what was actually re-read) |
+| `sync.refresh_conflict` | INFO | Shows another instance wrote during a full refresh; each is read again from Kodi. Field: `count` |
 | `sync.daemon_consume_noop` | DEBUG | Consumed shows that were already current, re-categorisation skipped |
 | `sync.daemon_skip_playback` | DEBUG | Periodic sync skipped (playback active) |
 | `sync.daemon_error` | ERROR | Failed to fetch tracked show IDs |

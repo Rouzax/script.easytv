@@ -1079,3 +1079,15 @@ class TestStartupBatchSeedsSyncedAt:
         with patch("resources.lib.data.storage.WINDOW", window):
             storage.set_ondeck(5, self._payload())
         assert "EasyTV.5.SyncedAt" not in props
+
+
+class TestBatchConflicts:
+    """The refresh learns which shows another box wrote during its batch."""
+
+    def test_shared_storage_reports_the_database_conflicts(self):
+        db = MagicMock()
+        db.batch_conflicts = {5, 9}
+        assert SharedDatabaseStorage(db).batch_conflicts() == {5, 9}
+
+    def test_local_storage_has_none(self):
+        assert WindowPropertyStorage().batch_conflicts() == set()

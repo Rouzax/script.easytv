@@ -758,3 +758,84 @@ class TestSchemaInitFallback:
         assert db._conn is None
         assert db._schema_initialized is False
         conn.close.assert_called_once()
+
+
+class TestBatchWriteKeepsPeerRows:
+    """A full refresh never overwrites a row another box wrote meanwhile.
+
+    The refresh derives each row from Kodi and its preload; a peer that marks
+    an episode watched between that read and this write has newer data.
+    Verified against MariaDB 12.3 with innodb_snapshot_isolation on: inside
+    the batch transaction, an UPDATE whose updated_at condition no longer
+    matches affects 0 rows without error, a duplicate INSERT fails only that
+    statement (1062), and the transaction commits the other writes.
+    """
+
+    UPDATED = '2026-12-08 08:00:00.123'
+
+    def _row(self, **changes):
+        row = {'show_title': 'Barry', 'show_year': 2018,
+               'ondeck_episode_id': 16, 'ondeck_list': [16, 17],
+               'offdeck_list': [], 'watched_count': 1, 'unwatched_count': 2}
+        row.update(changes)
+        return row
+
+    def _db(self, rowcount=1, execute_error=None):
+        db, conn = _make_shared_db()
+        cursor = MagicMock()
+        cursor.rowcount = rowcount
+        if execute_error is not None:
+            cursor.execute.side_effect = execute_error
+        conn.cursor.return_value = cursor
+        return db, conn, cursor
+
+    def test_changed_row_is_written_only_if_unchanged_since_the_preload(self):
+        db, _, cursor = self._db(rowcount=1)
+        preload = {7: self._row(updated_at=self.UPDATED)}
+        with db.batch_write(preload=preload, current_rev=5):
+            db.set_show_tracking(7, self._row(ondeck_episode_id=17))
+        sql, params = cursor.execute.call_args_list[0].args
+        assert sql.lstrip().startswith("UPDATE")
+        assert "updated_at = %s" in sql
+        assert params[-2:] == (7, self.UPDATED)
+        assert db.batch_conflicts == set()
+
+    def test_row_a_peer_rewrote_is_left_alone_and_reported(self):
+        db, conn, _ = self._db(rowcount=0)
+        preload = {7: self._row(updated_at=self.UPDATED)}
+        with db.batch_write(preload=preload, current_rev=5):
+            db.set_show_tracking(7, self._row(ondeck_episode_id=17))
+        assert db.batch_conflicts == {7}
+        # Not a write: no revision bump for it, nothing rolled back.
+        assert db.batch_final_rev is None
+        conn.rollback.assert_not_called()
+
+    def test_show_a_peer_added_first_is_reported_not_raised(self):
+        db, conn, _ = self._db(execute_error=_DbError(1062, "Duplicate entry"))
+        with db.batch_write(preload={}, current_rev=5):
+            db.set_show_tracking(7, self._row())
+        assert db.batch_conflicts == {7}
+        conn.rollback.assert_not_called()
+
+    def test_other_insert_errors_still_raise(self):
+        db, _, _ = self._db(execute_error=_DbError(1146, "Table doesn't exist"))
+        with pytest.raises(_DbError):
+            with db.batch_write(preload={}, current_rev=5):
+                db.set_show_tracking(7, self._row())
+
+    def test_conflicts_start_empty_for_each_batch(self):
+        db, _, _ = self._db(rowcount=0)
+        preload = {7: self._row(updated_at=self.UPDATED)}
+        with db.batch_write(preload=preload, current_rev=5):
+            db.set_show_tracking(7, self._row(ondeck_episode_id=17))
+        with db.batch_write(preload=preload, current_rev=5):
+            pass
+        assert db.batch_conflicts == set()
+
+    def test_write_outside_a_batch_is_unconditional(self):
+        db, _, cursor = self._db(rowcount=1)
+        cursor.fetchone.return_value = (6,)
+        db._batch_active = False
+        db._batch_preload = None
+        db.set_show_tracking(7, self._row())
+        assert cursor.execute.call_args_list[0].args[0].lstrip().startswith("INSERT")

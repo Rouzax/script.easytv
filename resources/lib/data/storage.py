@@ -322,6 +322,10 @@ class StorageBackend(ABC):
         """
         yield
 
+    def batch_conflicts(self) -> Set[int]:
+        """Shows the last batch left alone because another instance wrote them."""
+        return set()
+
 
 # =============================================================================
 # WindowPropertyStorage (Single Instance)
@@ -721,6 +725,10 @@ class SharedDatabaseStorage(StorageBackend):
     def mark_refreshed(self, revision: int) -> None:
         """Store the revision that was current when we read the data."""
         WINDOW.setProperty(PROP_SYNC_REV, str(revision))
+
+    def batch_conflicts(self) -> Set[int]:
+        """Shows the last batch left alone because another instance wrote them."""
+        return set(self._db.batch_conflicts)
     
     def is_available(self) -> bool:
         """Check if database is available."""
