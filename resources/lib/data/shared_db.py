@@ -72,6 +72,16 @@ from resources.lib.constants import (
 )
 from resources.lib.utils import get_logger, log_timing
 
+# MySQL error codes for a refused privilege: database access denied (1044),
+# table command denied (1142), and missing global privilege (1227).
+PRIVILEGE_ERROR_CODES = frozenset({1044, 1142, 1227})
+
+
+def _is_privilege_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is a MySQL error for a refused privilege."""
+    return bool(exc.args) and exc.args[0] in PRIVILEGE_ERROR_CODES
+
+
 if TYPE_CHECKING:
     from pymysql import Connection
 
@@ -458,7 +468,17 @@ class SharedDatabase:
         
         # Initialize schema on first connection
         if not self._schema_initialized:
-            self._initialize_schema()
+            try:
+                self._initialize_schema()
+            except Exception:
+                # A connection left open here would be reused by the next
+                # _get_connection() without running setup again.
+                conn, self._conn = self._conn, None
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+                raise
             self._schema_initialized = True
             self.advertise_config()
             log.debug("Schema initialization complete, returning connection",
@@ -571,8 +591,12 @@ class SharedDatabase:
         
         Strategy:
             1. Try to create namespaced 'easytv_{kodi_base_name}' database
-            2. If ANY step fails (CREATE DATABASE, CREATE TABLE, INSERT), 
-               fall back to tables in Kodi's video database
+            2. If a step is refused for lack of privileges (CREATE DATABASE,
+               CREATE TABLE, INSERT), fall back to tables in Kodi's video
+               database
+            3. Any other error (lost connection, lock wait) is re-raised, so
+               the next connection retries setup instead of moving this box
+               to a store the other boxes do not use
         """
         with log_timing(log, "shareddb.schema_init"):
             conn = self._get_connection()
@@ -631,16 +655,22 @@ class SharedDatabase:
                         database=easytv_db_name)
                 
             except Exception as e:
-                # Permission denied at some step - fall back to Kodi video database
-                log.info("Cannot use separate easytv database, falling back to Kodi video DB",
-                        event="shareddb.init_fallback",
-                        error=str(e))
-                
                 # Rollback any partial work
                 try:
                     conn.rollback()
                 except Exception:
                     pass
+
+                if not _is_privilege_error(e):
+                    cursor.close()
+                    log.warning("Schema setup failed, will retry",
+                                event="shareddb.init_retry",
+                                error=str(e))
+                    raise
+
+                log.info("Cannot use separate easytv database, falling back to Kodi video DB",
+                        event="shareddb.init_fallback",
+                        error=str(e))
                 
                 # Reset state for fallback
                 self._use_separate_db = False

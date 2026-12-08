@@ -1038,7 +1038,9 @@ def _parse_show_setting(raw_value: str) -> Tuple[Dict[str, str], bool]:
 
     try:
         parsed = ast.literal_eval(raw_value)
-    except (ValueError, SyntaxError) as e:
+    except Exception as e:
+        # Broad on purpose: literal_eval raises MemoryError and RecursionError
+        # on pathological input, and every caller runs at service start.
         get_logger('settings').debug(
             "Failed to parse show setting",
             raw_value=raw_value[:100],
@@ -1047,14 +1049,30 @@ def _parse_show_setting(raw_value: str) -> Tuple[Dict[str, str], bool]:
         return {}, False
 
     if isinstance(parsed, dict):
-        # New format - ensure all keys are strings
-        return {str(k): v for k, v in parsed.items()}, False
+        entries, needs_migration = list(parsed.items()), False
+    elif isinstance(parsed, list):
+        # Old format - empty titles, filled in by migration
+        entries, needs_migration = [(show_id, '') for show_id in parsed], True
+    else:
+        return {}, False
 
-    if isinstance(parsed, list):
-        # Old format - convert to dict with empty titles (needs migration)
-        return {str(show_id): '' for show_id in parsed}, True
-
-    return {}, False
+    # Callers turn every key into an int show id, so an entry that is not
+    # one is dropped here rather than raising there.
+    result: Dict[str, str] = {}
+    for key, title in entries:
+        try:
+            show_id = int(str(key).strip())
+        except ValueError:
+            continue
+        result[str(show_id)] = '' if title is None else str(title)
+    dropped = len(entries) - len(result)
+    if dropped:
+        get_logger('settings').debug(
+            "Ignored show setting entries that are not show ids",
+            event="settings.show_entry_dropped",
+            count=dropped,
+        )
+    return result, needs_migration
 
 
 def parse_show_id_list(raw_value: str) -> List[int]:

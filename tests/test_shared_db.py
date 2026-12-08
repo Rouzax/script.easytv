@@ -692,3 +692,69 @@ class TestWritesStartAFreshTransaction:
             db.set_show_tracking(7, self._row())
         assert calls == []
         db._get_connection.assert_not_called()
+
+
+class _DbError(Exception):
+    """Stands in for pymysql errors, which carry the MySQL code as args[0]."""
+
+
+def _db_failing_with(exc, first_only=False):
+    """SharedDatabase whose first cursor.execute raises ``exc``.
+
+    With ``first_only`` later statements succeed, so the fallback path
+    can run to completion.
+    """
+    db, conn = _make_shared_db(table_prefix="")
+    db._config = {'name': 'MyVideos'}
+    db._use_separate_db = False
+    db._easytv_db_name = ""
+    cursor = MagicMock()
+    calls = {'n': 0}
+
+    def execute(*_args, **_kwargs):
+        calls['n'] += 1
+        if calls['n'] == 1 or not first_only:
+            raise exc
+
+    cursor.execute.side_effect = execute
+    conn.cursor.return_value = cursor
+    return db, conn
+
+
+class TestSchemaInitFallback:
+    """Only a refused permission moves EasyTV into Kodi's video database."""
+
+    def test_transient_error_does_not_fall_back(self):
+        from resources.lib.constants import EASYTV_TABLE_PREFIX
+        db, conn = _db_failing_with(_DbError(2013, "Lost connection"))
+        with pytest.raises(_DbError):
+            db._initialize_schema()
+        conn.select_db.assert_not_called()
+        assert db._table_prefix != EASYTV_TABLE_PREFIX
+
+    @pytest.mark.parametrize("code", [1044, 1142, 1227])
+    def test_privilege_error_falls_back_to_kodi_db(self, code, mocker):
+        from resources.lib.constants import EASYTV_TABLE_PREFIX
+        db, conn = _db_failing_with(_DbError(code, "denied"), first_only=True)
+        mocker.patch.object(db, "_find_kodi_video_database", return_value="MyVideos131")
+        mocker.patch.object(db, "_create_tables")
+        mocker.patch.object(db, "_migrate_schema")
+        db._initialize_schema()
+        conn.select_db.assert_called_with("MyVideos131")
+        assert db._table_prefix == EASYTV_TABLE_PREFIX
+
+    def test_failed_setup_drops_the_connection_so_setup_is_retried(self):
+        from resources.lib.data.shared_db import SharedDatabase
+
+        db = SharedDatabase()
+        db._config = {"host": "db", "port": 3306, "user": "u", "password": "p"}
+        fake = MagicMock()
+        conn = fake.connect.return_value
+        with patch.dict(sys.modules, {"pymysql": fake}), \
+                patch.object(db, "_initialize_schema",
+                             side_effect=_DbError(2013, "Lost connection")):
+            with pytest.raises(_DbError):
+                db._connect()
+        assert db._conn is None
+        assert db._schema_initialized is False
+        conn.close.assert_called_once()

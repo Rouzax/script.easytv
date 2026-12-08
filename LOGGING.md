@@ -132,7 +132,7 @@ Events follow the pattern: `domain.action`
 | Domain     | Used For            | Example Events                                       |
 | ---------- | ------------------- | ---------------------------------------------------- |
 | `service`  | Service lifecycle   | `service.start`, `service.stop`, `service.init`      |
-| `settings` | Configuration       | `settings.load`, `settings.migrate`, `settings.id_shift`, `settings.validation_complete`, `settings.orphan_cleanup`, `settings.sync_toggle` |
+| `settings` | Configuration       | `settings.load`, `settings.migrate`, `settings.id_shift`, `settings.validation_complete`, `settings.orphan_cleanup`, `settings.sync_toggle`, `settings.show_entry_dropped` |
 | `library`  | Kodi library        | `library.refresh`, `library.fallback`                |
 | `playback` | Video playback      | `playback.start`, `playback.fallback`                |
 | `playlist` | Playlist operations | `playlist.create`, `playlist.start`, `playlist.fail` |
@@ -331,6 +331,7 @@ Database connection and operations.
 | `shareddb.init_separate` | INFO | Using dedicated easytv database |
 | `shareddb.init_fallback` | INFO | Using Kodi DB (CREATE DATABASE denied) |
 | `shareddb.init_prefixed` | INFO | Using prefixed tables in Kodi DB |
+| `shareddb.init_retry` | WARNING | Schema setup failed for a reason other than permissions; the connection is dropped and setup is retried on the next attempt |
 | `shareddb.schema_migrate` | INFO | Schema migration applied |
 | `shareddb.migration_claimed` | INFO | Migration lock acquired |
 | `shareddb.migration_lock_stolen` | WARNING | Stale lock stolen (crashed instance) |
@@ -356,6 +357,7 @@ Storage abstraction layer.
 | `storage.refresh_show` | DEBUG | Per-show sync refresh branch (see below) |
 | `storage.refresh_summary` | DEBUG | Branch counts for one bounded refresh |
 | `storage.resume_refresh_failed` | WARNING | Resume query failed, stale progress kept |
+| `storage.picks_read_error` | WARNING | The shared rows could not be read for the random-order keep-pick check; this refresh keeps each box's local pick and writes no random-order pick to the shared DB. Fields: `error`, `count` |
 
 `get_ondeck_bulk(refresh_display=True)` decides per show whether to query
 Kodi. That decision is what determines whether a peer picks up a resume
@@ -478,6 +480,21 @@ Font-substitution workaround for the Estuary-only skin font bug ([kodi#28534](ht
 | Event | Level | Description |
 |-------|-------|-------------|
 | `jsonrpc.invalid_utf8` | DEBUG | A string in the result held invalid UTF-8 and was replaced. Fields: `method`, `field` (path within the result), the enclosing item's integer `*id` fields (such as `episodeid`, `tvshowid`), and `item` (its title or label). Emitted only when a replacement happened and debug logging is on |
+
+---
+
+## Random-Order Pick Events
+
+Each random-order show keeps its current pick until that episode is watched or the shows are reshuffled. The service keeps a copy of the picks in `addon_data/script.easytv/random_picks.json`, so a Kodi restart finds the same picks.
+
+### random_picks Events (Logger: 'data')
+
+| Event | Level | Description |
+|-------|-------|-------------|
+| `random_picks.load_error` | WARNING | `random_picks.json` could not be read; the service starts without saved picks and makes new ones. Fields: `error` |
+| `random_picks.save` | DEBUG | The picks changed and were written. Fields: `count` |
+| `random_picks.save_error` | WARNING | The picks could not be written; the previous file is left in place. Fields: `error` |
+| `random_pick.refresh` | DEBUG | One refresh's random-order picks: `kept` (pick still unwatched), `repicked` (watched, gone, or none yet), `read_failed` (the shared rows could not be read, so local picks were kept and none were written through) |
 
 ---
 

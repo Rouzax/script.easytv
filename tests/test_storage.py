@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from resources.lib.constants import PROP_SYNC_REV
 from resources.lib.data.storage import (
     SharedDatabaseStorage,
     SyncResult,
@@ -906,3 +907,102 @@ class TestFirstEncounterRefreshesResume:
             storage.get_ondeck_bulk([10], refresh_display=True)
 
         assert 10 in storage.last_refreshed_show_ids
+
+
+class TestGetCurrentPicks:
+    """Each random-order show's current pick, read in one call."""
+
+    def test_window_storage_picks_come_from_local_source(self, mocker):
+        from resources.lib.data.storage import WindowPropertyStorage
+        local = mocker.patch("resources.lib.data.storage.read_local_picks",
+                             return_value={5: 111})
+        assert WindowPropertyStorage().get_current_picks([5, 6]) == {5: 111}
+        local.assert_called_once_with([5, 6])
+
+    def test_shared_picks_use_batch_preload_without_another_query(self, mocker):
+        from resources.lib.data.storage import SharedDatabaseStorage
+        mocker.patch.object(SharedDatabaseStorage, "_update_window_properties")
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = (
+            {5: {"ondeck_episode_id": 111}, 6: {"ondeck_episode_id": None}}, 7)
+        db.batch_final_rev = None
+        storage = SharedDatabaseStorage(db)
+        with storage.batch_write([5, 6]):
+            assert storage.get_current_picks([5, 6]) == {5: 111}
+        assert db.get_show_tracking_bulk_with_rev.call_count == 1
+
+    def test_shared_picks_outside_a_batch_read_once(self, mocker):
+        from resources.lib.data.storage import SharedDatabaseStorage
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = (
+            {5: {"ondeck_episode_id": 111}, 9: {"ondeck_episode_id": 222}}, 7)
+        assert SharedDatabaseStorage(db).get_current_picks([5, 9]) == {5: 111, 9: 222}
+        db.get_show_tracking_bulk_with_rev.assert_called_once_with([5, 9])
+
+    def test_shared_picks_read_failure_is_none(self):
+        from resources.lib.data.storage import SharedDatabaseStorage
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.side_effect = OSError("down")
+        assert SharedDatabaseStorage(db).get_current_picks([5]) is None
+
+    def test_batch_whose_preload_failed_reads_again(self, mocker):
+        # The batch falls back to unbatched writes when its preload fails;
+        # the picks must then come from a fresh read, not from nothing.
+        from resources.lib.data.storage import SharedDatabaseStorage
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.side_effect = [
+            OSError("down"), ({5: {"ondeck_episode_id": 111}}, 7)]
+        storage = SharedDatabaseStorage(db)
+        with storage.batch_write([5]):
+            assert storage.get_current_picks([5]) == {5: 111}
+
+
+class TestBatchWriteRecordsRevision:
+    """The startup refresh must leave a sync revision even with no writes.
+
+    Without one, the first EasyTV open treats every show as stale and
+    re-reads all of them before Browse Mode appears.
+    """
+
+    def _storage(self, local_rev: str):
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = ({5: {}}, 7)
+        db.batch_final_rev = None
+        window = MagicMock()
+        window.getProperty.side_effect = (
+            lambda key: local_rev if key == PROP_SYNC_REV else "")
+        return SharedDatabaseStorage(db), db, window
+
+    def test_no_writes_and_no_revision_records_the_read_revision(self):
+        storage, _, window = self._storage("")
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                pass
+        window.setProperty.assert_any_call(PROP_SYNC_REV, "7")
+
+    def test_no_writes_keeps_an_existing_revision(self):
+        storage, _, window = self._storage("5")
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                pass
+        assert not [c for c in window.setProperty.call_args_list
+                    if c.args and c.args[0] == PROP_SYNC_REV]
+
+    def test_writes_record_the_final_revision(self):
+        storage, db, window = self._storage("5")
+        db.batch_final_rev = 8
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                pass
+        window.setProperty.assert_any_call(PROP_SYNC_REV, "8")
+
+    def test_failed_batch_records_no_revision(self):
+        # A failed batch rolls its writes back while the window properties
+        # already show them; the first open must still re-read.
+        storage, _, window = self._storage("")
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with pytest.raises(RuntimeError):
+                with storage.batch_write([5]):
+                    raise RuntimeError("write failed")
+        assert not [c for c in window.setProperty.call_args_list
+                    if c.args and c.args[0] == PROP_SYNC_REV]

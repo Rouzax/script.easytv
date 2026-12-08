@@ -501,6 +501,17 @@ DURATION_CACHE_FILENAME = "duration_cache.json"
 DURATION_CACHE_VERSION = 1
 
 # =============================================================================
+# Random-order picks
+# =============================================================================
+# The current pick of each random-order show, kept on the box so a Kodi
+# restart does not re-pick (window properties do not survive a restart)
+RANDOM_PICKS_FILENAME = "random_picks.json"
+RANDOM_PICKS_VERSION = 1
+
+# Prefix of the per-show window properties (EasyTV.<show_id>.<name>)
+PROPERTY_PREFIX = "EasyTV"
+
+# =============================================================================
 # Streamdetails Cache
 # =============================================================================
 # Cache file for storing per-episode stream info (duration, resolution, audio)

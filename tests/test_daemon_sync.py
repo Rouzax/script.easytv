@@ -24,10 +24,12 @@ def _make_daemon():
     daemon._window = MagicMock()
     daemon._player = MagicMock()
     daemon._player._playing_showid = False
+    daemon._player.isPlayingVideo.return_value = False
     daemon._sync_enabled = True
     daemon._sync_tick_counter = 0
     daemon._last_sync_rev = 0
     daemon._last_sync_updated_at = None
+    daemon._sync_skip_logged = False
 
     class FakeState:
         shows_with_next_episodes = []
@@ -61,10 +63,10 @@ class TestCheckSharedDbSync:
 
     @patch('resources.lib.service.daemon.get_storage')
     def test_skips_when_playback_active(self, mock_get_storage):
-        """Should skip and log when a show is currently playing."""
+        """Skips while video plays, even after the one-tick start flag cleared."""
         daemon = _make_daemon()
         daemon._sync_tick_counter = SYNC_CHECK_INTERVAL_TICKS
-        daemon._player._playing_showid = 42
+        daemon._player.isPlayingVideo.return_value = True
 
         daemon._check_shared_db_sync()
 
@@ -73,6 +75,41 @@ class TestCheckSharedDbSync:
             "Skipping shared DB sync (playback active)",
             event="sync.daemon_skip_playback",
         )
+
+    @patch('resources.lib.service.daemon.get_storage')
+    def test_check_runs_on_first_idle_tick_after_playback(self, mock_get_storage):
+        """A check skipped for playback runs as soon as playback stops."""
+        daemon = _make_daemon()
+        daemon._sync_tick_counter = SYNC_CHECK_INTERVAL_TICKS
+        daemon._player.isPlayingVideo.return_value = True
+        daemon._check_shared_db_sync()
+        mock_get_storage.assert_not_called()
+
+        daemon._player.isPlayingVideo.return_value = False
+        daemon._check_shared_db_sync()
+        mock_get_storage.assert_called_once()
+
+    @patch('resources.lib.service.daemon.get_storage')
+    def test_playback_skip_is_logged_once_per_wait(self, mock_get_storage):
+        """The check retries every tick while video plays; one log line is enough."""
+        daemon = _make_daemon()
+        daemon._sync_tick_counter = SYNC_CHECK_INTERVAL_TICKS
+        daemon._player.isPlayingVideo.return_value = True
+        for _ in range(5):
+            daemon._check_shared_db_sync()
+        skips = [c for c in daemon._log.debug.call_args_list
+                 if c.kwargs.get("event") == "sync.daemon_skip_playback"]
+        assert len(skips) == 1
+
+        # After a check has run, the next wait is logged again.
+        daemon._player.isPlayingVideo.return_value = False
+        daemon._check_shared_db_sync()
+        daemon._sync_tick_counter = SYNC_CHECK_INTERVAL_TICKS
+        daemon._player.isPlayingVideo.return_value = True
+        daemon._check_shared_db_sync()
+        skips = [c for c in daemon._log.debug.call_args_list
+                 if c.kwargs.get("event") == "sync.daemon_skip_playback"]
+        assert len(skips) == 2
 
     @patch('resources.lib.service.daemon.get_storage')
     def test_skips_before_interval(self, mock_get_storage):
@@ -449,7 +486,7 @@ class TestForceSync:
     def test_force_honors_playback_active(self, mock_get_storage):
         """force=True still skips while playback is active."""
         daemon = _make_daemon()
-        daemon._player._playing_showid = 42
+        daemon._player.isPlayingVideo.return_value = True
         storage = MagicMock(spec=SharedDatabaseStorage)
         storage.db = MagicMock()
         mock_get_storage.return_value = storage

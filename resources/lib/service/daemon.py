@@ -134,6 +134,7 @@ from resources.lib.data.queries import (
     get_shows_by_lastplayed_query,
     get_unwatched_shows_query,
 )
+from resources.lib.data.random_picks import RandomPickRecorder, read_local_picks
 from resources.lib.data.shows import (
     extract_showids_from_playlist,
     fetch_show_episode_data,
@@ -324,6 +325,7 @@ class ServiceDaemon:
         # Initialize state
         self._state = ServiceState()
         self._settings = ServiceSettings()
+        self._random_pick_recorder = RandomPickRecorder()
         self._position_check_count = 0
         self._initial_limit = INITIAL_LOOP_LIMIT
         
@@ -336,6 +338,7 @@ class ServiceDaemon:
         # Track multi-instance sync setting for change detection
         self._sync_enabled: bool = False
         self._sync_tick_counter: int = 0
+        self._sync_skip_logged: bool = False
         self._last_sync_rev: int = 0
         # Opaque server-side updated_at watermark for change detection.
         # None until seeded at startup (see _initialize_storage).
@@ -536,10 +539,25 @@ class ServiceDaemon:
             self._run_step("episode_playback", self._process_playing_episode)
             self._run_step("playback_position", self._process_playback_position)
             self._run_step("playback_abandoned", self._process_playback_abandoned)
+            # Last, so the file sees every pick this tick moved.
+            self._run_step("random_picks", self._record_random_picks)
         finally:
             # Reset per-cycle state
             self._player._playing_showid = False
             self._is_random_show = False
+
+    def _record_random_picks(self) -> None:
+        """Keep random_picks.json in step with this box's random-order picks."""
+        self._random_pick_recorder.record(self._settings.random_order_shows)
+
+    def _is_video_playing(self) -> bool:
+        """Whether any video is playing right now.
+
+        Not ``_player._playing_showid``: that flag is set once on AV start
+        and cleared at the end of every tick, so it cannot tell whether
+        playback is still going.
+        """
+        return bool(self._player and self._player.isPlayingVideo())
 
     def _run_step(self, step: str, fn: Callable[[], None]) -> None:
         """Run one tick step, logging a failure without stopping the tick.
@@ -1041,14 +1059,21 @@ class ServiceDaemon:
             self._sync_tick_counter += 1
             if self._sync_tick_counter < SYNC_CHECK_INTERVAL_TICKS:
                 return
-        self._sync_tick_counter = 0
 
-        if self._player and self._player._playing_showid:
-            self._log.debug(
-                "Skipping shared DB sync (playback active)",
-                event="sync.daemon_skip_playback",
-            )
+        # Checked before the counter resets, so a check skipped for playback
+        # runs on the first idle tick instead of five minutes later.
+        # The check is retried on every tick while video plays, so log the
+        # wait once rather than ten times a second.
+        if self._is_video_playing():
+            if not self._sync_skip_logged:
+                self._log.debug(
+                    "Skipping shared DB sync (playback active)",
+                    event="sync.daemon_skip_playback",
+                )
+                self._sync_skip_logged = True
             return
+        self._sync_skip_logged = False
+        self._sync_tick_counter = 0
 
         storage = get_storage()
         if not isinstance(storage, SharedDatabaseStorage):
@@ -1611,6 +1636,27 @@ class ServiceDaemon:
             batch_ctx = storage.batch_write(show_lw) if bulk else contextlib.nullcontext()
             
             with batch_ctx:
+                # Current pick of each random-order show, read once. A show
+                # keeps it while that episode is unwatched, so a restart or a
+                # library scan on any box does not move it. When the shared
+                # rows cannot be read, this box's own picks stand in and no
+                # random-order pick is written through: re-picking from a
+                # failed read would overwrite picks it never saw.
+                random_ids = [
+                    sid for sid in show_lw
+                    if sid in self._settings.random_order_shows
+                ]
+                current_picks: Dict[int, int] = {}
+                write_random_through = True
+                if random_ids:
+                    shared_picks = storage.get_current_picks(random_ids)
+                    if shared_picks is None:
+                        current_picks = read_local_picks(random_ids)
+                        write_random_through = False
+                    else:
+                        current_picks = shared_picks
+                picks_kept = picks_made = 0
+
                 for my_showid in show_lw:
                     _proc_shows_iterated += 1
                     _logic_start = time.perf_counter()
@@ -1703,12 +1749,24 @@ class ServiceDaemon:
                     selected_ep_data: Optional[Dict[str, Any]] = None
                     
                     # Select the next episode
-                    if my_showid in self._settings.random_order_shows:
-                        # Random shows: combine and shuffle all episodes
+                    is_random_show = my_showid in self._settings.random_order_shows
+                    if is_random_show:
                         combined_deck_list = ondeck_eps + offdeck_eps
-                        random.shuffle(combined_deck_list)
-                        on_deck_epid = combined_deck_list[0]['episodeid']
-                        selected_ep_data = combined_deck_list[0] if bulk else None
+                        kept_id = current_picks.get(my_showid)
+                        kept = next(
+                            (ep for ep in combined_deck_list
+                             if ep['episodeid'] == kept_id),
+                            None,
+                        )
+                        if kept is not None:
+                            picks_kept += 1
+                        else:
+                            # Watched, gone from the pool, or never picked.
+                            random.shuffle(combined_deck_list)
+                            kept = combined_deck_list[0]
+                            picks_made += 1
+                        on_deck_epid = kept['episodeid']
+                        selected_ep_data = kept if bulk else None
                     elif ondeck_eps:
                         # Sequential show with ondeck episodes: pick first
                         on_deck_epid = ondeck_eps[0]['episodeid']
@@ -1745,13 +1803,23 @@ class ServiceDaemon:
                         count_uweps, count_weps,
                         is_skipped=is_skipped_episode,
                         quiet=bulk,
-                        ep_data=selected_ep_data
+                        ep_data=selected_ep_data,
+                        write_through=write_random_through or not is_random_show,
                     )
                     _proc_cache_time_ms += int((time.perf_counter() - _cache_start) * 1000)
                     
                     # Add to tracked shows
                     if my_showid not in self._state.shows_with_next_episodes:
                         self._state.shows_with_next_episodes.append(my_showid)
+
+            if random_ids:
+                self._log.debug(
+                    "Random-order picks",
+                    event="random_pick.refresh",
+                    kept=picks_kept,
+                    repicked=picks_made,
+                    read_failed=not write_random_through,
+                )
 
             # Drop fully-watched shows from the local list (the no-episodes
             # branch already removed its own shows inside the loop).
