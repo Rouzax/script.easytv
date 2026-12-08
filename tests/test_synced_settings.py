@@ -1,6 +1,10 @@
 """Tests for the synced-settings rules: groups, validation, list merge."""
 import ast
-from unittest.mock import patch
+import os
+import re
+from unittest.mock import MagicMock, patch
+
+import pytest
 
 from resources.lib.data import settings_sync as ss
 
@@ -101,3 +105,67 @@ def test_titles_kodi_cannot_take_are_rejected():
     for title in ('\ud800', 'A\udfffB', 'A\x00B', 'A\nB'):
         assert ss.validate_value('random_order_shows', str({'5': title})) is None, repr(title)
     assert ss.validate_value('random_order_shows', str({'5': 'Café Ünïcode 東京'})) is not None
+
+
+# --- EasyTV's own rewrites -------------------------------------------------
+
+@pytest.fixture
+def hook_log():
+    calls = []
+    ss.set_local_write_hook(lambda sid, value, moves: calls.append(('hook', sid, value, moves)))
+    yield calls
+    ss.set_local_write_hook(None)
+
+
+def test_local_write_updates_hook_before_setting(hook_log):
+    addon = MagicMock()
+    addon.setSetting.side_effect = lambda sid, value: hook_log.append(('set', sid, value))
+    ss.local_write(addon, 'random_order_shows', "{'5': 'A'}")
+    assert hook_log == [('hook', 'random_order_shows', "{'5': 'A'}", {}),
+                        ('set', 'random_order_shows', "{'5': 'A'}")]
+
+
+def test_local_write_passes_id_moves(hook_log):
+    ss.local_write(MagicMock(), 'random_order_shows', "{'9': 'A'}", {'5': '9'})
+    assert hook_log[0][3] == {'5': '9'}
+
+
+def test_local_write_without_hook_only_sets():
+    ss.set_local_write_hook(None)
+    addon = MagicMock()
+    ss.local_write(addon, 'random_order_shows', '{}')
+    addon.setSetting.assert_called_once_with('random_order_shows', '{}')
+
+
+def test_local_write_ignores_unsynced_ids_for_hook(hook_log):
+    addon = MagicMock()
+    ss.local_write(addon, 'selection', '{}')
+    assert hook_log == []
+    addon.setSetting.assert_called_once_with('selection', '{}')
+
+
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# A user's own edit must reach the other boxes, so the show selector (the
+# screen where the user picks the random-order shows) writes directly; the
+# service sees it as a user change and sends it.
+_ALLOWED = {os.path.join('resources', 'lib', 'data', 'settings_sync.py'),
+            os.path.join('resources', 'selector.py')}
+
+
+def test_no_synced_setsetting_outside_helper():
+    synced = [k for keys in ss.GROUPS.values() for k in keys]
+    pattern = re.compile(r"setSetting\((?:id\s*=\s*)?['\"](%s)['\"]" % "|".join(synced))
+    hits = []
+    for folder, _dirs, files in os.walk(os.path.join(_ROOT, 'resources')):
+        for name in files:
+            if not name.endswith('.py'):
+                continue
+            path = os.path.join(folder, name)
+            rel = os.path.relpath(path, _ROOT)
+            if rel in _ALLOWED:
+                continue
+            with open(path, encoding='utf-8') as fh:
+                for n, line in enumerate(fh, 1):
+                    if pattern.search(line):
+                        hits.append(f"{rel}:{n}")
+    assert hits == []

@@ -36,6 +36,7 @@ import xbmcgui
 
 from resources.lib.constants import KODI_HOME_WINDOW_ID
 from resources.lib.data.queries import build_show_details_query, get_all_shows_query
+from resources.lib.data.settings_sync import local_write
 from resources.lib.utils import (
     _parse_show_setting,
     get_addon,
@@ -102,7 +103,7 @@ def _migrate_show_setting(
             orphaned.append(show_id)
     
     # Save migrated format
-    addon.setSetting(setting_name, str(migrated))
+    local_write(addon, setting_name, str(migrated))
     
     logger.info(
         "Migrated show setting to new format",
@@ -123,7 +124,7 @@ def _validate_and_migrate_shows(
     title_to_id: Dict[str, int],
     current_show_ids: set,
     logger: StructuredLogger
-) -> Tuple[Dict[str, str], int, int, int]:
+) -> Tuple[Dict[str, str], int, int, int, Dict[str, str]]:
     """
     Validate stored shows against current library, detecting and fixing ID shifts.
     
@@ -142,9 +143,12 @@ def _validate_and_migrate_shows(
         logger: Logger instance
     
     Returns:
-        Tuple of (validated_dict, orphaned_count, migrated_count, unchanged_count)
+        Tuple of (validated_dict, orphaned_count, migrated_count,
+        unchanged_count, id_moves); id_moves maps each moved show's old id
+        to its new one.
     """
     valid_dict = {}
+    id_moves: Dict[str, str] = {}
     orphaned_count = 0
     migrated_count = 0
     unchanged_count = 0
@@ -172,6 +176,7 @@ def _validate_and_migrate_shows(
                     new_str_id = str(new_id)
                     if new_str_id not in valid_dict:  # Avoid duplicates
                         valid_dict[new_str_id] = stored_title
+                        id_moves[str_id] = new_str_id
                         migrated_count += 1
                         logger.info(
                             "Show ID shifted, migrated to new ID",
@@ -206,6 +211,7 @@ def _validate_and_migrate_shows(
                     elif new_str_id not in valid_dict:  # Avoid duplicates
                         # Different ID - actual shift, migrate
                         valid_dict[new_str_id] = stored_title
+                        id_moves[str_id] = new_str_id
                         migrated_count += 1
                         logger.info(
                             "Show ID shifted, migrated to new ID",
@@ -233,7 +239,7 @@ def _validate_and_migrate_shows(
                     old_id=int_id
                 )
     
-    return valid_dict, orphaned_count, migrated_count, unchanged_count
+    return valid_dict, orphaned_count, migrated_count, unchanged_count, id_moves
 
 
 def validate_show_selections(
@@ -279,7 +285,7 @@ def validate_show_selections(
     # Validate random_order_shows
     show_dict, needs_migration = _parse_show_setting(addon.getSetting('random_order_shows'))
     if show_dict:
-        valid_dict, orphaned, migrated, unchanged = _validate_and_migrate_shows(
+        valid_dict, orphaned, migrated, unchanged, id_moves = _validate_and_migrate_shows(
             'random_order_shows', show_dict, id_to_title, title_to_id,
             current_show_ids, log
         )
@@ -287,7 +293,7 @@ def validate_show_selections(
         
         # Save if anything changed
         if orphaned > 0 or migrated > 0 or needs_migration:
-            addon.setSetting('random_order_shows', str(valid_dict))
+            local_write(addon, 'random_order_shows', str(valid_dict), id_moves)
             settings_changed = True
             
             if orphaned > 0:
@@ -318,7 +324,7 @@ def validate_show_selections(
     # Validate selection (usersel)
     show_dict, needs_migration = _parse_show_setting(addon.getSetting('selection'))
     if show_dict:
-        valid_dict, orphaned, migrated, unchanged = _validate_and_migrate_shows(
+        valid_dict, orphaned, migrated, unchanged, _ = _validate_and_migrate_shows(
             'selection', show_dict, id_to_title, title_to_id,
             current_show_ids, log
         )

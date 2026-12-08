@@ -15,6 +15,11 @@ boxes stored. Values in the database are untrusted input (another EasyTV
 version, corruption, or anyone holding the database credentials can write
 them), so a value reaches Kodi only through ``validate_value``.
 
+EasyTV's own rewrites of a synced setting (cleanup after shows leave the
+library, id moves after a library rebuild, the old list format) go through
+``local_write``, so settings sync records them as this box's own and never
+sends them as if the user had made them.
+
 Logging:
     Logger: 'data' (via get_logger)
     Key events: none (callers log rejected values)
@@ -23,7 +28,10 @@ Logging:
 from __future__ import annotations
 
 import ast
-from typing import Any, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
+
+if TYPE_CHECKING:
+    import xbmcaddon
 
 TRACKING = 'tracking'
 
@@ -132,3 +140,35 @@ def merge_show_dict(
     for key in added:
         merged[key] = current[key]
     return merged
+
+
+# (setting_id, value, id_moves): id_moves maps an old show id to the id the
+# same show has after a library rebuild.
+LocalWriteHook = Callable[[str, str, Dict[str, str]], None]
+
+_local_write_hook: Optional[LocalWriteHook] = None
+_SYNCED_IDS = frozenset(k for keys in GROUPS.values() for k in keys)
+
+
+def set_local_write_hook(hook: Optional[LocalWriteHook]) -> None:
+    """Register settings sync's hook (None when sync is off)."""
+    global _local_write_hook
+    _local_write_hook = hook
+
+
+def local_write(
+    addon: xbmcaddon.Addon,
+    setting_id: str,
+    value: str,
+    id_moves: Optional[Dict[str, str]] = None,
+) -> None:
+    """
+    Write a setting on EasyTV's own behalf, not the user's.
+
+    The hook runs before ``setSetting``: Kodi reports the write to the
+    service as a settings change, and by then sync must already know the
+    new value is this box's own.
+    """
+    if _local_write_hook is not None and setting_id in _SYNCED_IDS:
+        _local_write_hook(setting_id, value, dict(id_moves or {}))
+    addon.setSetting(setting_id, value)
