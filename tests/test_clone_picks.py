@@ -102,11 +102,14 @@ def test_main_pick_used_when_main_is_random(picks_path, window):
     assert picks.pick(5, [11, 12], [13]) == 12
 
 
-def test_unparseable_main_list_falls_back(picks_path, window):
+def test_unparseable_main_list_falls_back(picks_path, window, monkeypatch):
+    # Unreadable list means "main has no random-order shows": the clone picks
+    # for itself instead of copying the main pick (12).
     window["EasyTV.random_order_shows"] = "garbage"
     window["EasyTV.5.EpisodeID"] = "12"
+    monkeypatch.setattr(clone_picks.random, "choice", lambda pool: pool[0])
     picks = ClonePicks(CLONE, random_order_shows=[5])
-    assert picks.pick(5, [11, 12], [13]) in (11, 12, 13)
+    assert picks.pick(5, [11, 12], [13]) == 11
 
 
 def test_save_skips_unchanged(picks_path, window, mocker):
@@ -124,3 +127,13 @@ def test_save_drops_shows_left_the_list(picks_path, window):
     assert picks.pick(5, [11, 12], [13]) == 12
     picks.save()
     assert json.loads(picks_path.read_text())["picks"] == {"5": 12}
+
+
+def test_save_drops_picks_when_no_random_show_was_picked(picks_path, window):
+    # Every show left the clone's random-order list: nothing is picked at
+    # random, but the stale entries still go, so re-adding a show picks afresh.
+    picks_path.write_text(json.dumps({"version": 1, "picks": {"5": 12, "6": 21}}))
+    picks = ClonePicks(CLONE, random_order_shows=[])
+    assert picks.pick(5, [11, 12], [13]) == 11
+    picks.save()
+    assert json.loads(picks_path.read_text())["picks"] == {}

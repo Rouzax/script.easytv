@@ -112,5 +112,8 @@ class ClonePicks:
 
     def save(self) -> None:
         """Write the clone's picks if anything changed."""
+        # Loading here also prunes shows that left the clone's random-order
+        # list when no random-order show was picked in this run.
+        self._load()
         if self._changed and save_random_picks(self._picks, self._addon_id):
             self._changed = False
