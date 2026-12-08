@@ -1099,7 +1099,7 @@ class TestSettingsTables:
         assert "INSERT IGNORE INTO etv_sync_metadata" in sql
         assert "'settings_rev', 0" in sql
         assert "'epoch'" in sql
-        assert db.settings_tables_ready is True
+        assert db._settings_tables_ready is True
 
     def test_settings_table_failure_leaves_tracking_alone(self, caplog):
         db, conn, cursor = _recording_db()
@@ -1110,8 +1110,31 @@ class TestSettingsTables:
         cursor.execute.side_effect = execute
         with patch("resources.lib.data.shared_db.log") as log:
             db._create_settings_tables()
-        assert db.settings_tables_ready is False
+        assert db._settings_tables_ready is False
         assert log.warning.call_args.kwargs["event"] == "shareddb.settings_tables_error"
+
+    def test_ensure_settings_tables_retries_a_failed_creation_quietly(self):
+        db, conn, cursor = _recording_db()
+        db._schema_initialized = True
+        fail = [True]
+
+        def execute(sql, *_a, **_k):
+            if fail[0] and "shared_settings" in sql:
+                raise _DbError(1205, "lock wait timeout")
+        cursor.execute.side_effect = execute
+        with patch("resources.lib.data.shared_db.log") as log:
+            db._create_settings_tables()
+            assert db.ensure_settings_tables() is False
+            assert log.warning.call_count == 1  # the retry is not logged as a warning
+            fail[0] = False
+            assert db.ensure_settings_tables() is True
+        assert db._settings_tables_ready is True
+
+    def test_ensure_settings_tables_before_connect_does_nothing(self):
+        db, conn, cursor = _recording_db()
+        db._schema_initialized = False
+        assert db.ensure_settings_tables() is False
+        cursor.execute.assert_not_called()
 
     def test_write_setting_bumps_rev_then_writes_row_in_one_transaction(self):
         db, conn, cursor = _settings_db()

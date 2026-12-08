@@ -251,7 +251,7 @@ class SharedSettings:
         # down costs nothing on most checks.
         if not self._db.is_available():
             raise ConnectionError("shared database unavailable")
-        if not self._db.settings_tables_ready:
+        if not self._db.ensure_settings_tables():
             raise RuntimeError("shared settings tables unavailable")
         if not self._db_name:
             self._db_name = self._db.database_name

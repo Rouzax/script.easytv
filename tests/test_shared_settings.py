@@ -29,6 +29,14 @@ class FakeDB:
     def is_available(self):
         return not self.fail
 
+    tables_creatable = True
+
+    def ensure_settings_tables(self):
+        # Like the real one: creation is tried again when it failed before.
+        if not self.settings_tables_ready and self.tables_creatable:
+            self.settings_tables_ready = True
+        return self.settings_tables_ready
+
     def _check(self):
         if self.fail:
             raise ConnectionError("database down")
@@ -552,3 +560,15 @@ def test_start_failure_before_first_contact_writes_no_database_entry(db, tmp_pat
         box.start()
     with open(box.path) as fh:
         assert json.load(fh).get('databases', {}) == {}
+
+
+def test_settings_tables_created_later_let_the_box_reconcile(db, tmp_path):
+    db.settings_tables_ready = False
+    db.tables_creatable = False
+    box = Box(db, tmp_path)
+    with patch.object(mod, 'log'):
+        assert box.start() is False
+    assert box.sync.reconciled is False
+    db.tables_creatable = True
+    box.sync.check()
+    assert box.sync.reconciled is True

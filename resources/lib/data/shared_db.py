@@ -876,12 +876,13 @@ class SharedDatabase:
         """True once the shared analysis cache tables exist on this store."""
         return self._cache_tables_ready
 
-    def _create_settings_tables(self) -> None:
+    def _create_settings_tables(self, retry: bool = False) -> None:
         """
         Create the synced-settings tables, apart from the tracking schema.
 
         A failure here only disables settings sync: tracking and the
-        shared caches keep working.
+        shared caches keep working. ``retry`` marks a later attempt, which
+        is logged at DEBUG: settings sync retries on every check.
         """
         conn = self._get_connection()
         cursor = conn.cursor()
@@ -919,20 +920,26 @@ class SharedDatabase:
             self._settings_tables_ready = True
         except Exception as e:
             self._settings_tables_ready = False
-            log.warning("Shared settings tables unavailable, settings sync off",
-                        event="shareddb.settings_tables_error", error=str(e))
+            (log.debug if retry else log.warning)(
+                "Shared settings tables unavailable, settings sync off",
+                event="shareddb.settings_tables_error", error=str(e))
         finally:
             cursor.close()
+
+    def ensure_settings_tables(self) -> bool:
+        """
+        Whether the synced-settings tables can be used, creating them again
+        when that failed at connect (a lock timeout, say), so settings sync
+        is not off for the rest of the session.
+        """
+        if not self._settings_tables_ready and self._schema_initialized:
+            self._create_settings_tables(retry=True)
+        return self._settings_tables_ready
 
     @property
     def database_name(self) -> str:
         """Name of the database holding EasyTV's tables (known once connected)."""
         return self._easytv_db_name
-
-    @property
-    def settings_tables_ready(self) -> bool:
-        """True once the synced-settings tables exist on this store."""
-        return self._settings_tables_ready
 
     def get_settings_meta(self) -> Tuple[int, str]:
         """Return ``(settings_rev, epoch)``. Errors propagate."""
