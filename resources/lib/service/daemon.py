@@ -1947,7 +1947,10 @@ class ServiceDaemon:
             
             # Batch database writes during bulk refresh
             storage = get_storage()
-            batch_ctx = storage.batch_write(show_lw) if bulk else contextlib.nullcontext()
+            # The loop below writes every show's window properties, so the
+            # preload only reads the rows.
+            batch_ctx = (storage.batch_write(show_lw, update_window=False)
+                         if bulk else contextlib.nullcontext())
             
             with batch_ctx:
                 # Kodi's episodes are read after the batch read the shared

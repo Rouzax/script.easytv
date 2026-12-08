@@ -1216,3 +1216,37 @@ class TestOtherWritersInvalidateTheWriteSignature:
             assert SharedDatabaseStorage(MagicMock())._fetch_and_set_display_properties(
                 5, 101, dict(_DATA))
         assert _SigWindow.SIG not in window.props
+
+
+class TestRefreshPreloadLeavesWindowAlone:
+    """A bulk refresh writes every show's properties itself, so its preload
+    must not write them first: that doubles the contended writes and clears
+    the episode tracker's write signature for every show."""
+
+    def _storage(self):
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = ({5: dict(_DATA)}, 3)
+        db.batch_final_rev = 3
+        db.batch_peer_wrote = False
+        return SharedDatabaseStorage(db)
+
+    def test_bulk_read_without_window_update_writes_nothing(self):
+        window = _SigWindow()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            data, rev = self._storage().get_ondeck_bulk([5], update_window=False)
+        assert data == {5: _DATA} and rev == 3
+        assert set(window.props) == {_SigWindow.SIG}
+
+    def test_bulk_read_updates_the_window_by_default(self):
+        window = _SigWindow()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            self._storage().get_ondeck_bulk([5])
+        assert window.props["EasyTV.5.EpisodeID"] == "101"
+
+    def test_batch_write_without_window_update_keeps_the_signature(self):
+        window = _SigWindow()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with self._storage().batch_write([5], update_window=False):
+                pass
+        assert window.props[_SigWindow.SIG] == "abc"
+        assert "EasyTV.5.EpisodeID" not in window.props

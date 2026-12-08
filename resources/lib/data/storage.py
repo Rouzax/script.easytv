@@ -314,7 +314,7 @@ class StorageBackend(ABC):
 
     @contextlib.contextmanager
     def batch_write(
-        self, show_ids: List[int]
+        self, show_ids: List[int], update_window: bool = True
     ) -> Generator[None, None, None]:
         """
         Context manager for batch write operations.
@@ -332,6 +332,8 @@ class StorageBackend(ABC):
             show_ids: List of show IDs that will be written in this batch.
                      Used by SharedDatabaseStorage to preload existing data
                      for skip-if-unchanged optimization.
+            update_window: False when the caller writes every show's window
+                     properties itself, so a preload only reads the rows.
         """
         yield
 
@@ -531,7 +533,8 @@ class SharedDatabaseStorage(StorageBackend):
         return data
     
     def get_ondeck_bulk(
-        self, show_ids: List[int], refresh_display: bool = False
+        self, show_ids: List[int], refresh_display: bool = False,
+        update_window: bool = True,
     ) -> Tuple[Dict[int, Dict[str, Any]], int]:
         """
         Bulk fetch with atomic revision read via CROSS JOIN.
@@ -545,6 +548,8 @@ class SharedDatabaseStorage(StorageBackend):
                 shows where the ondeck episode has changed. Use True for
                 staleness refresh (browse mode, random playlist). Use False
                 for service startup (properties populated via cache_next_episode).
+            update_window: If False (only without refresh_display), read the
+                rows without writing them to the window properties.
         """
         data, revision = self._db.get_show_tracking_bulk_with_rev(show_ids)
         
@@ -646,7 +651,8 @@ class SharedDatabaseStorage(StorageBackend):
                                     synced, db_updated)
 
             # Default: just update tracking properties
-            self._update_window_properties(show_id, show_data)
+            if update_window or refresh_display:
+                self._update_window_properties(show_id, show_data)
 
         if refresh_display:
             log.debug("Sync display refresh complete",
@@ -787,7 +793,7 @@ class SharedDatabaseStorage(StorageBackend):
 
     @contextlib.contextmanager
     def batch_write(
-        self, show_ids: List[int]
+        self, show_ids: List[int], update_window: bool = True
     ) -> Generator[None, None, None]:
         """
         Batch write with preload, deferred commit, and revision management.
@@ -802,10 +808,13 @@ class SharedDatabaseStorage(StorageBackend):
         
         Args:
             show_ids: List of show IDs that will be written in this batch.
+            update_window: False when the caller writes every show's window
+                properties itself, so the preload only reads the rows.
         """
         self._batch_ran = False
         try:
-            preload_data, current_rev = self.get_ondeck_bulk(show_ids)
+            preload_data, current_rev = self.get_ondeck_bulk(
+                show_ids, update_window=update_window)
         except Exception as e:
             log.warning(
                 "Shared DB preload failed, proceeding without batch optimization",

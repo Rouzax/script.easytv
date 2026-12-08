@@ -496,3 +496,31 @@ class TestProcessingBreakdown:
         fields = self._breakdown(mocker, make_daemon, written=True)
         assert fields["cache_ms"] >= 0.6
         assert fields["logic_ms"] >= 0.6
+
+
+def test_bulk_refresh_preload_leaves_the_window_to_the_loop(mocker, make_daemon):
+    """The refresh writes each show's properties itself; its batch preload
+    must not write them first."""
+    d = make_daemon(tracked=[SHOW], random_order=[])
+
+    def fake_query(query, *_args):
+        if query.get("method") == "VideoLibrary.GetTVShows":
+            return {"tvshows": [{"tvshowid": SHOW, "year": 0}]}
+        return {"episodes": _eps([101, 102])}
+
+    mocker.patch("resources.lib.service.daemon.json_query", side_effect=fake_query)
+    mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
+                 return_value={SHOW})
+    mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=True)
+    mocker.patch("resources.lib.service.daemon.load_analysis_caches",
+                 return_value=_empty_caches())
+    for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
+        mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
+    mocker.patch("resources.lib.service.daemon.read_local_picks", return_value={})
+    storage = mocker.MagicMock()
+    storage.batch_conflicts.return_value = set()
+    mocker.patch("resources.lib.service.daemon.get_storage", return_value=storage)
+
+    d.refresh_show_episodes(showids=[SHOW], bulk=True)
+
+    assert storage.batch_write.call_args.kwargs == {"update_window": False}
