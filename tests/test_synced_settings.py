@@ -50,8 +50,8 @@ def test_rejects_non_string_and_garbage():
 
 
 def test_rejects_more_than_5000_entries():
-    ok = str({str(i): 'T' for i in range(5000)})
-    too_many = str({str(i): 'T' for i in range(5001)})
+    ok = str({str(i): 'T' for i in range(1, 5001)})
+    too_many = str({str(i): 'T' for i in range(1, 5002)})
     assert ss.validate_value('random_order_shows', ok) is not None
     assert ss.validate_value('random_order_shows', too_many) is None
 
@@ -89,3 +89,15 @@ def test_merge_applies_only_the_users_edit():
 
 def test_concurrent_adds_merge():
     assert ss.merge_show_dict(_d(1, 9), _d(1), _d(1, 8)) == _d(1, 8, 9)
+
+
+def test_huge_or_negative_ids_are_rejected_not_raised():
+    for raw in ("{'" + "9" * 5000 + "': 'A'}", "{" + "9" * 5000 + ": 'A'}",
+                "{-5: 'A'}", "{'0': 'A'}", "{2147483648: 'A'}", "{'12345678901': 'A'}"):
+        assert ss.validate_value('random_order_shows', raw) is None, raw[:20]
+
+
+def test_titles_kodi_cannot_take_are_rejected():
+    for title in ('\ud800', 'A\udfffB', 'A\x00B', 'A\nB'):
+        assert ss.validate_value('random_order_shows', str({'5': title})) is None, repr(title)
+    assert ss.validate_value('random_order_shows', str({'5': 'Café Ünïcode 東京'})) is not None

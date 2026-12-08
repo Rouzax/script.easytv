@@ -39,14 +39,31 @@ _BOOL_KEYS = frozenset({'include_positioned_specials'})
 MAX_VALUE_CHARS = 2_000_000
 MAX_SHOW_ENTRIES = 5000
 MAX_TITLE_CHARS = 255
+# Kodi stores show ids as a signed INT.
+MAX_SHOW_ID = 2**31 - 1
 
 
-def _is_show_id(key: Any) -> bool:
+def _show_id(key: Any) -> Optional[int]:
+    """The key as a Kodi show id (a positive INT), or None."""
     if isinstance(key, bool):
+        return None
+    if isinstance(key, str):
+        # Length first: int() of a very long digit string raises.
+        if not (key.isascii() and key.isdigit() and len(key) <= 10):
+            return None
+        key = int(key)
+    if isinstance(key, int) and 0 < key <= MAX_SHOW_ID:
+        return key
+    return None
+
+
+def _is_title(title: Any) -> bool:
+    # Kodi's string API crashes on lone surrogates, and titles are shown in
+    # a single-line setting, so control characters are refused too.
+    if not isinstance(title, str) or len(title) > MAX_TITLE_CHARS:
         return False
-    if isinstance(key, int):
-        return True
-    return isinstance(key, str) and key.isdigit() and key.isascii()
+    return not any(ord(c) < 0x20 or ord(c) == 0x7f or 0xd800 <= ord(c) <= 0xdfff
+                   for c in title)
 
 
 def _serialise(shows: Dict[str, str]) -> str:
@@ -67,11 +84,10 @@ def _checked_show_dict(raw: str) -> Optional[Dict[str, str]]:
         return None
     shows: Dict[str, str] = {}
     for key, title in parsed.items():
-        if not _is_show_id(key):
+        show_id = _show_id(key)
+        if show_id is None or not _is_title(title):
             return None
-        if not isinstance(title, str) or len(title) > MAX_TITLE_CHARS:
-            return None
-        shows[str(int(key))] = title
+        shows[str(show_id)] = title
     return shows
 
 
