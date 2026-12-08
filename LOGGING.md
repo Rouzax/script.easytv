@@ -485,7 +485,7 @@ Font-substitution workaround for the Estuary-only skin font bug ([kodi#28534](ht
 
 ## Random-Order Pick Events
 
-Each random-order show keeps its current pick until that episode is watched or the shows are reshuffled. The service keeps a copy of the picks in `addon_data/script.easytv/random_picks.json`, so a Kodi restart finds the same picks.
+Each random-order show keeps its current pick until that episode is watched or leaves the show's pool. Adding a show to random order picks one for it at once. The service keeps a copy of the picks in `addon_data/script.easytv/random_picks.json`, so a Kodi restart finds the same picks.
 
 ### random_picks Events (Logger: 'data')
 
@@ -494,6 +494,11 @@ Each random-order show keeps its current pick until that episode is watched or t
 | `random_picks.load_error` | WARNING | `random_picks.json` could not be read; the service starts without saved picks and makes new ones. Fields: `error` |
 | `random_picks.save` | DEBUG | The picks changed and were written. Fields: `count` |
 | `random_picks.save_error` | WARNING | The picks could not be written; the previous file is left in place. Fields: `error` |
+
+### random_pick Events (Logger: 'daemon')
+
+| Event | Level | Description |
+|-------|-------|-------------|
 | `random_pick.refresh` | DEBUG | One refresh's random-order picks: `kept` (pick still unwatched), `repicked` (watched, gone, or none yet), `read_failed` (the shared rows could not be read, so local picks were kept and none were written through) |
 
 ---

@@ -98,9 +98,9 @@ Each random-order show has one current pick, and EasyTV keeps it until something
 
 - **You watch it.** Once that episode counts as watched, EasyTV picks a new random unwatched episode.
 - **It is no longer available.** If the episode was marked watched elsewhere (in Kodi, or on another device that shares your library) or removed from the library, EasyTV picks a new one at its next library refresh.
-- **EasyTV reshuffles.** Playing an episode from Browse Mode, closing Browse Mode, and starting a Random Playlist each reshuffle every random-order show, so the next visit shows new picks.
+- **You add the show to random order.** EasyTV picks a random unwatched episode for it straight away.
 
-Restarting Kodi, a library scan, or changing other settings does **not** change the pick. EasyTV saves the current picks in `random_picks.json` in its add-on data folder, so the same episode is waiting after a restart.
+Playing an episode from Browse Mode, closing Browse Mode, starting a Random Playlist, restarting Kodi, a library scan, or changing other settings does **not** change the pick. If you skip the picked episode, the same one is waiting next time until you watch it. EasyTV saves the current picks in `random_picks.json` in its add-on data folder, so the same episode is waiting after a restart.
 
 ### Episode Pool
 
