@@ -181,6 +181,7 @@ from resources.lib.service.library_monitor import LibraryMonitor
 from resources.lib.service.playback_monitor import PlaybackMonitor, PlaybackSettings
 from resources.lib.service.settings import (
     ServiceSettings,
+    init_display_settings,
     load_settings,
     validate_show_selections,
 )
@@ -1383,6 +1384,10 @@ class ServiceDaemon:
         # these writes, it reloaded and refreshed, and nothing differs here.
         old_specials = self._settings.include_positioned_specials
         self._reload_settings(received_keys=keys)
+        if 'random_order_shows' in keys:
+            # The settings screen shows the list as a count it does not
+            # work out itself.
+            init_display_settings(xbmcaddon.Addon())
         if self._settings.received_random_changes:
             self._adopt_shared_rows(self._settings.received_random_changes)
         if old_specials != self._settings.include_positioned_specials:

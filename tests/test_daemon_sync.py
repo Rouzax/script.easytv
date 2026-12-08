@@ -1,6 +1,8 @@
 """Tests for daemon shared database sync mechanisms."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from resources.lib.constants import (
     PROP_FORCE_SYNC,
     PROP_SYNC_PENDING_SHOWS,
@@ -823,6 +825,20 @@ class TestSettingsSyncWiring:
         d._window.getProperty.return_value = ''
         d._on_settings_changed()
         assert order == [('load', None), 'send']
+
+    @pytest.mark.parametrize('key,refreshed', [('random_order_shows', True),
+                                               ('include_positioned_specials', False)])
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_received_list_refreshes_its_count_in_the_settings_screen(
+            self, mock_load, key, refreshed):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        d._settings.include_positioned_specials = False
+        mock_load.return_value = MagicMock(received_random_changes=[],
+                                           include_positioned_specials=False)
+        with patch.object(dmod, 'init_display_settings') as init_display:
+            d._apply_received_settings({key})
+        assert init_display.called is refreshed
 
     @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
     @patch('resources.lib.service.daemon.load_settings')
