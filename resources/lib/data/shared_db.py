@@ -171,6 +171,7 @@ class SharedDatabase:
         self._batch_write_count: int = 0
         self._batch_final_rev: Optional[int] = None
         self._batch_conflicts: Set[int] = set()
+        self._batch_peer_wrote: bool = False
     
     def is_available(self) -> bool:
         """
@@ -242,6 +243,17 @@ class SharedDatabase:
         these shows from Kodi instead. Valid after a batch_write() exits.
         """
         return set(self._batch_conflicts)
+
+    @property
+    def batch_peer_wrote(self) -> bool:
+        """
+        Whether another instance wrote while the last batch ran.
+
+        The batch's final revision then includes that write, so a caller
+        recording it as "seen" would hide the change. Valid after a
+        batch_write() exits that wrote at least one row.
+        """
+        return self._batch_peer_wrote
     
     @contextlib.contextmanager
     def batch_write(
@@ -295,6 +307,7 @@ class SharedDatabase:
         self._batch_write_count = 0
         self._batch_final_rev = None
         self._batch_conflicts = set()
+        self._batch_peer_wrote = False
         
         try:
             yield
@@ -344,6 +357,8 @@ class SharedDatabase:
                     row = cursor.fetchone()
                     assert row is not None
                     self._batch_final_rev = row[0]
+                    self._batch_peer_wrote = (
+                        row[0] - self._batch_write_count != self._batch_current_rev)
                 finally:
                     cursor.close()
             except Exception:
@@ -358,6 +373,17 @@ class SharedDatabase:
                     pass
                 raise
         
+        elif self._batch_conflicts:
+            # Nothing to commit, but the clashing statements still hold row
+            # locks on the other instance's rows: a 0-row UPDATE keeps its
+            # lock and a failed INSERT a shared one. End the transaction so
+            # that instance's next write to those shows does not wait.
+            try:
+                self._get_connection().rollback()
+            except Exception as e:
+                log.warning("Could not end clash-only batch",
+                            event="shareddb.batch_release_error", error=str(e))
+
         # Log batch summary
         if stats['count'] > 0 or stats['skipped'] > 0 or stats['conflicts'] > 0:
             avg_ms = stats['total_ms'] / stats['count'] if stats['count'] > 0 else 0

@@ -298,3 +298,27 @@ class TestBulkConflictsAreRederived:
         d.refresh_show_episodes(showids=[SHOW], bulk=True)
 
         assert calls == [([SHOW], True), ([SHOW], False)]
+
+    def test_single_show_refresh_does_not_reread_conflicts(self, mocker, make_daemon):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+        mocker.patch("resources.lib.service.daemon.json_query",
+                     return_value={"tvshows": [{"tvshowid": SHOW, "year": 0}],
+                                   "episodes": _eps([101, 102])})
+        mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=True)
+        storage = mocker.MagicMock()
+        storage.batch_conflicts.return_value = {SHOW}
+        mocker.patch("resources.lib.service.daemon.get_storage", return_value=storage)
+        original = d.refresh_show_episodes
+        calls = []
+
+        def spy(showids=None, bulk=False):
+            calls.append((showids, bulk))
+            if len(calls) > 3:
+                raise AssertionError("refresh keeps re-reading itself")
+            return original(showids=showids, bulk=bulk)
+
+        mocker.patch.object(d, "refresh_show_episodes", side_effect=spy)
+
+        d.refresh_show_episodes(showids=[SHOW], bulk=False)
+
+        assert calls == [([SHOW], False)]

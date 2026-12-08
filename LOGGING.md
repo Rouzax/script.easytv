@@ -342,6 +342,7 @@ Database connection and operations.
 | `shareddb.validate_complete` | INFO | ID validation completed |
 | `shareddb.clear` | INFO | All sync data cleared |
 | `shareddb.clear_error` | ERROR | Failed to clear sync data |
+| `shareddb.batch_release_error` | WARNING | A full refresh whose writes all clashed could not end its transaction; another instance writing those shows may wait. Field: `error` |
 | `shareddb.write_conflict` | DEBUG | A full refresh left a show's row alone because another instance wrote it since the refresh read it. Field: `show_id` |
 
 ### storage Events (Logger: 'storage')
