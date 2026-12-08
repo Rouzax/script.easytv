@@ -449,3 +449,50 @@ class TestSharedCachePrune:
             mocker, make_daemon, caches=AnalysisCaches(dur, sd, dur, sd, True))
         d.refresh_show_episodes(showids=[SHOW], bulk=True)
         assert save.call_args.kwargs["streamdetails_changed"] == {SHOW}
+
+
+class TestProcessingBreakdown:
+    """The bulk refresh's breakdown log says how many shows were unchanged and
+    adds up sub-millisecond per-show times instead of dropping them."""
+
+    def _breakdown(self, mocker, make_daemon, written):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+        d._episode_tracker.cache_next_episode.return_value = written
+
+        def fake_query(query, *_args):
+            if query.get("method") == "VideoLibrary.GetTVShows":
+                return {"tvshows": [{"tvshowid": SHOW, "year": 0}]}
+            return {"episodes": _eps([101, 102])}
+
+        mocker.patch("resources.lib.service.daemon.json_query", side_effect=fake_query)
+        mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
+                     return_value={SHOW})
+        mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=False)
+        mocker.patch("resources.lib.service.daemon.load_analysis_caches",
+                     return_value=_empty_caches())
+        for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
+            mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
+        mocker.patch("resources.lib.service.daemon.read_local_picks", return_value={})
+        mocker.patch("resources.lib.service.daemon.get_storage",
+                     return_value=mocker.MagicMock())
+        # Every clock reading is 0.6 ms after the previous one.
+        ticks = iter(i * 0.0006 for i in range(10_000))
+        mocker.patch("resources.lib.service.daemon.time.perf_counter",
+                     side_effect=lambda: next(ticks))
+
+        d.refresh_show_episodes(showids=[SHOW], bulk=True)
+        return next(c.kwargs for c in d._log.debug.call_args_list
+                    if c.args and c.args[0] == "Processing loop breakdown")
+
+    def test_counts_unchanged_shows(self, mocker, make_daemon):
+        fields = self._breakdown(mocker, make_daemon, written=False)
+        assert fields["shows_unchanged"] == 1
+
+    def test_counts_rewritten_shows_as_changed(self, mocker, make_daemon):
+        fields = self._breakdown(mocker, make_daemon, written=True)
+        assert fields["shows_unchanged"] == 0
+
+    def test_sub_millisecond_times_are_not_dropped(self, mocker, make_daemon):
+        fields = self._breakdown(mocker, make_daemon, written=True)
+        assert fields["cache_ms"] >= 0.6
+        assert fields["logic_ms"] >= 0.6

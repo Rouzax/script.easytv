@@ -36,11 +36,16 @@ Logging:
 from __future__ import annotations
 
 import ast
+import hashlib
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 
 import xbmcgui
 
-from resources.lib.constants import PERCENT_MULTIPLIER, PROPERTY_PREFIX
+from resources.lib.constants import (
+    PERCENT_MULTIPLIER,
+    PROP_WRITE_SIGNATURE,
+    PROPERTY_PREFIX,
+)
 from resources.lib.data.queries import build_episode_details_query
 from resources.lib.data.storage import get_storage
 from resources.lib.utils import (
@@ -208,7 +213,7 @@ class EpisodeTracker:
         quiet: bool = False,
         ep_data: Optional[Dict[str, Any]] = None,
         write_through: bool = True,
-    ) -> None:
+    ) -> bool:
         """
         Cache episode data in window properties.
         
@@ -232,6 +237,10 @@ class EpisodeTracker:
                      showtitle, file, firstaired, plot, episodeid.
             write_through: If False, only this box's window properties are
                      updated and nothing is written to shared storage.
+
+        Returns:
+            True if the show's episode properties were written, False if
+            they already held these values (or nothing was cached).
         """
         # Normalize show ID
         try:
@@ -241,7 +250,7 @@ class EpisodeTracker:
         
         # Check for abort before doing work
         if is_abort_requested():
-            return
+            return False
         
         # Signal liveness
         service_heartbeat()
@@ -261,7 +270,7 @@ class EpisodeTracker:
                     episode_id=episode_id,
                     show_id=normalized_show_id
                 )
-                return
+                return False
             
             ep_details = ep_result['episodedetails']
         
@@ -286,26 +295,39 @@ class EpisodeTracker:
         # Get artwork (use .get() for defensive access)
         art = ep_details.get('art', {})
         
-        # Store all properties (use .get() for defensive access)
-        self._set_property(normalized_show_id, PROP_TITLE, ep_details.get('title', ''))
-        self._set_property(normalized_show_id, PROP_EPISODE, episode)
-        self._set_property(normalized_show_id, PROP_EPISODE_NO, episode_no)
-        self._set_property(normalized_show_id, PROP_SEASON, season)
-        self._set_property(normalized_show_id, PROP_TVSHOW_TITLE, ep_details.get('showtitle', ''))
-        self._set_property(normalized_show_id, PROP_ART_POSTER, art.get('tvshow.poster', ''))
-        self._set_property(normalized_show_id, PROP_RESUME, resume)
-        self._set_property(normalized_show_id, PROP_PERCENT_PLAYED, percent_played)
-        self._set_property(normalized_show_id, PROP_COUNT_WATCHED, str(watched_count))
-        self._set_property(normalized_show_id, PROP_COUNT_UNWATCHED, str(unwatched_count))
-        self._set_property(normalized_show_id, PROP_COUNT_ONDECK, str(len(ondeck_list)))
-        self._set_property(normalized_show_id, PROP_EPISODE_ID, str(ep_details.get('episodeid', '')))
-        self._set_property(normalized_show_id, PROP_ONDECK_LIST, str(ondeck_list))
-        self._set_property(normalized_show_id, PROP_OFFDECK_LIST, str(offdeck_list))
-        self._set_property(normalized_show_id, PROP_FILE, ep_details.get('file', ''))
-        self._set_property(normalized_show_id, PROP_ART_FANART, art.get('tvshow.fanart', ''))
-        self._set_property(normalized_show_id, PROP_PREMIERED, ep_details.get('firstaired', ''))
-        self._set_property(normalized_show_id, PROP_PLOT, ep_details.get('plot', ''))
-        self._set_property(normalized_show_id, PROP_IS_SKIPPED, str(is_skipped).lower())
+        show_title = ep_details.get('showtitle', '')
+        values = (
+            (PROP_TITLE, ep_details.get('title', '')),
+            (PROP_EPISODE, episode),
+            (PROP_EPISODE_NO, episode_no),
+            (PROP_SEASON, season),
+            (PROP_TVSHOW_TITLE, show_title),
+            (PROP_ART_POSTER, art.get('tvshow.poster', '')),
+            (PROP_RESUME, resume),
+            (PROP_PERCENT_PLAYED, percent_played),
+            (PROP_COUNT_WATCHED, str(watched_count)),
+            (PROP_COUNT_UNWATCHED, str(unwatched_count)),
+            (PROP_COUNT_ONDECK, str(len(ondeck_list))),
+            (PROP_EPISODE_ID, str(ep_details.get('episodeid', ''))),
+            (PROP_ONDECK_LIST, str(ondeck_list)),
+            (PROP_OFFDECK_LIST, str(offdeck_list)),
+            (PROP_FILE, ep_details.get('file', '')),
+            (PROP_ART_FANART, art.get('tvshow.fanart', '')),
+            (PROP_PREMIERED, ep_details.get('firstaired', '')),
+            (PROP_PLOT, ep_details.get('plot', '')),
+            (PROP_IS_SKIPPED, str(is_skipped).lower()),
+        )
+        # 'temp' is staging read back by transition_to_next_episode, which
+        # needs every value present, so it is always written in full.
+        signature = hashlib.sha1(repr(values).encode('utf-8')).hexdigest()
+        written = (normalized_show_id == TEMP_SHOW_ID
+                   or self._get_property(normalized_show_id, PROP_WRITE_SIGNATURE)
+                   != signature)
+        if written:
+            for prop_name, value in values:
+                self._set_property(normalized_show_id, prop_name, value)
+            if normalized_show_id != TEMP_SHOW_ID:
+                self._set_property(normalized_show_id, PROP_WRITE_SIGNATURE, signature)
 
         ep_runtime = ep_details.get('runtime', 0)
         self._set_property(
@@ -326,9 +348,6 @@ class EpisodeTracker:
                 # Get show_year from window property (set during bulk refresh)
                 show_year_str = self._get_property(normalized_show_id, PROP_YEAR)
                 show_year = int(show_year_str) if show_year_str else None
-                # Get show title from window property (just set above)
-                show_title = self._get_property(normalized_show_id, PROP_TVSHOW_TITLE)
-
                 storage.set_ondeck(normalized_show_id, {
                     'show_title': show_title,
                     'show_year': show_year,
@@ -337,7 +356,7 @@ class EpisodeTracker:
                     'offdeck_list': offdeck_list,
                     'watched_count': int(watched_count) if watched_count else 0,
                     'unwatched_count': int(unwatched_count) if unwatched_count else 0,
-                })
+                }, update_window=False)
             except Exception as e:
                 # Log but don't fail - graceful degradation
                 self._log.warning("Storage write failed",
@@ -353,7 +372,8 @@ class EpisodeTracker:
                 episode_no=episode_no,
                 is_skipped=is_skipped
             )
-    
+        return written
+
     def transition_to_next_episode(self, show_id: Union[int, str]) -> None:
         """
         Copy temp episode data to the show's actual properties.
@@ -371,6 +391,8 @@ class EpisodeTracker:
         for prop_name in EPISODE_PROPERTIES:
             temp_value = self._get_property(TEMP_SHOW_ID, prop_name)
             self._set_property(show_id, prop_name, temp_value)
+        self._window.clearProperty(
+            self._build_property_key(show_id, PROP_WRITE_SIGNATURE))
         
         # Update smart playlists
         if self._on_update_smartplaylist:

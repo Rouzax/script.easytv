@@ -60,6 +60,7 @@ from resources.lib.constants import (
     PROP_SHARED_DB_NAME,
     PROP_SHARED_DB_TABLE_PREFIX,
     PROP_SYNC_REV,
+    PROP_WRITE_SIGNATURE,
     PROPERTY_PREFIX,
     SETTING_MULTI_INSTANCE_SYNC,
 )
@@ -84,6 +85,16 @@ WINDOW = xbmcgui.Window(KODI_HOME_WINDOW_ID)
 def _build_property_key(show_id: Union[int, str], prop_name: str) -> str:
     """Build a window property key for a show."""
     return f"{PROPERTY_PREFIX}.{show_id}.{prop_name}"
+
+
+def _invalidate_write_signature(show_id: Union[int, str]) -> None:
+    """Make the episode tracker's next refresh rewrite this show.
+
+    Called after writing any of the show's episode properties from outside
+    the tracker, whose skip-if-unchanged check would otherwise leave this
+    value in place.
+    """
+    WINDOW.clearProperty(_build_property_key(show_id, PROP_WRITE_SIGNATURE))
 
 
 def _parse_list(value: str) -> List[int]:
@@ -212,7 +223,9 @@ class StorageBackend(ABC):
         ...
     
     @abstractmethod
-    def set_ondeck(self, show_id: int, data: Dict[str, Any]) -> None:
+    def set_ondeck(
+        self, show_id: int, data: Dict[str, Any], update_window: bool = True
+    ) -> None:
         """
         Store ondeck data for a show.
         
@@ -378,8 +391,16 @@ class WindowPropertyStorage(StorageBackend):
         """This box's picks: window properties, else the saved picks file."""
         return read_local_picks(show_ids)
     
-    def set_ondeck(self, show_id: int, data: Dict[str, Any]) -> None:
-        """Store ondeck data in window properties."""
+    def set_ondeck(
+        self, show_id: int, data: Dict[str, Any], update_window: bool = True
+    ) -> None:
+        """Store ondeck data in window properties.
+
+        With ``update_window`` False this backend has nothing to store: the
+        caller has already written these properties itself.
+        """
+        if not update_window:
+            return
         ondeck_list = data.get('ondeck_list', [])
         WINDOW.setProperty(
             _build_property_key(show_id, "EpisodeID"),
@@ -408,6 +429,7 @@ class WindowPropertyStorage(StorageBackend):
             _build_property_key(show_id, "CountUnwatchedEps"),
             str(data.get('unwatched_count', 0))
         )
+        _invalidate_write_signature(show_id)
     
     def needs_refresh(self) -> bool:
         """Single instance: local cache is always authoritative."""
@@ -664,12 +686,16 @@ class SharedDatabaseStorage(StorageBackend):
                 picks[show_id] = int(episode_id)
         return picks
 
-    def set_ondeck(self, show_id: int, data: Dict[str, Any]) -> None:
+    def set_ondeck(
+        self, show_id: int, data: Dict[str, Any], update_window: bool = True
+    ) -> None:
         """
         Store ondeck data with atomic revision increment.
         
-        Writes to database, updates local window property cache, and
-        updates local revision to match the new revision from the write.
+        Writes to database, updates local window property cache (unless
+        ``update_window`` is False, for a caller that has just written those
+        properties itself), and updates local revision to match the new
+        revision from the write.
         
         In batch mode, the per-write revision update is skipped — the
         batch_write() context manager updates the revision once on exit.
@@ -680,8 +706,8 @@ class SharedDatabaseStorage(StorageBackend):
         # (In batch mode: returns sentinel rev, real rev set by batch_write)
         new_rev = self._db.set_show_tracking(show_id, data)
         
-        # Update local cache
-        self._update_window_properties(show_id, data)
+        if update_window:
+            self._update_window_properties(show_id, data)
         
         # Update local revision (skip in batch mode — handled by batch_write)
         if not self._batch_active:
@@ -827,6 +853,7 @@ class SharedDatabaseStorage(StorageBackend):
         Only updates the core tracking properties, not display properties
         like Title, Plot, etc. which are managed by episode_tracker.
         """
+        _invalidate_write_signature(show_id)
         ondeck_list = data.get('ondeck_list', [])
         WINDOW.setProperty(
             _build_property_key(show_id, "EpisodeID"),
@@ -937,7 +964,8 @@ class SharedDatabaseStorage(StorageBackend):
         
         for prop_name, value in props.items():
             WINDOW.setProperty(_build_property_key(show_id, prop_name), value)
-        
+        _invalidate_write_signature(show_id)
+
         return True
 
     def _refresh_resume_state(self, show_id: int, episode_id: int) -> bool:
@@ -989,6 +1017,7 @@ class SharedDatabaseStorage(StorageBackend):
 
         WINDOW.setProperty(_build_property_key(show_id, "Resume"), resume)
         WINDOW.setProperty(_build_property_key(show_id, "PercentPlayed"), percent_played)
+        _invalidate_write_signature(show_id)
         return True
 
 

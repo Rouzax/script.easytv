@@ -1137,3 +1137,82 @@ class TestBatchKeepsPeerWritesVisible:
             with SharedDatabaseStorage(db).batch_write([5]):
                 pass
         window.setProperty.assert_any_call(PROP_SYNC_REV, "10")
+
+
+class _SigWindow:
+    """Window stub holding a write signature, to see who invalidates it."""
+
+    SIG = "EasyTV.5.WriteSig"
+
+    def __init__(self):
+        self.props = {self.SIG: "abc"}
+
+    def getProperty(self, key):
+        return self.props.get(key, "")
+
+    def setProperty(self, key, value):
+        self.props[key] = value
+
+    def clearProperty(self, key):
+        self.props.pop(key, None)
+
+
+_DATA = {
+    "show_title": "Show", "show_year": 2020, "ondeck_episode_id": 101,
+    "ondeck_list": [101], "offdeck_list": [], "watched_count": 0,
+    "unwatched_count": 1,
+}
+
+
+class TestOtherWritersInvalidateTheWriteSignature:
+    """Any write of a show's episode properties outside the episode tracker
+    must clear its write signature, or the tracker's next refresh would skip
+    the show and leave that other value in place."""
+
+    def test_local_set_ondeck_clears_it(self):
+        window = _SigWindow()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            WindowPropertyStorage().set_ondeck(5, dict(_DATA))
+        assert _SigWindow.SIG not in window.props
+
+    def test_local_set_ondeck_without_window_update_writes_nothing(self):
+        window = _SigWindow()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            WindowPropertyStorage().set_ondeck(5, dict(_DATA), update_window=False)
+        assert window.props == {_SigWindow.SIG: "abc"}
+
+    def test_shared_window_update_clears_it(self):
+        window = _SigWindow()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            SharedDatabaseStorage(MagicMock())._update_window_properties(5, dict(_DATA))
+        assert _SigWindow.SIG not in window.props
+
+    def test_shared_set_ondeck_without_window_update_keeps_it(self):
+        window = _SigWindow()
+        db = MagicMock()
+        db.set_show_tracking.return_value = 7
+        with patch("resources.lib.data.storage.WINDOW", window):
+            SharedDatabaseStorage(db).set_ondeck(5, dict(_DATA), update_window=False)
+        db.set_show_tracking.assert_called_once()
+        assert window.props[_SigWindow.SIG] == "abc"
+        assert "EasyTV.5.EpisodeID" not in window.props
+
+    def test_resume_refresh_clears_it(self):
+        window = _SigWindow()
+        details = {"episodedetails": {"resume": {"position": 60, "total": 600}}}
+        with patch("resources.lib.data.storage.WINDOW", window), \
+                patch("resources.lib.data.storage.json_query", return_value=details):
+            assert SharedDatabaseStorage(MagicMock())._refresh_resume_state(5, 101)
+        assert _SigWindow.SIG not in window.props
+
+    def test_display_refresh_clears_it(self):
+        window = _SigWindow()
+        details = {"episodedetails": dict(
+            episodeid=101, episode=1, season=1, title="Pilot", showtitle="Show",
+            file="/x.mkv", firstaired="", plot="", runtime=0, art={},
+            resume={"position": 0, "total": 0})}
+        with patch("resources.lib.data.storage.WINDOW", window), \
+                patch("resources.lib.data.storage.json_query", return_value=details):
+            assert SharedDatabaseStorage(MagicMock())._fetch_and_set_display_properties(
+                5, 101, dict(_DATA))
+        assert _SigWindow.SIG not in window.props

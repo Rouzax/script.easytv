@@ -58,3 +58,121 @@ class TestCacheNextEpisodeWriteThrough:
         window, storage = self._cache(mocker, write_through=False)
         storage.set_ondeck.assert_not_called()
         assert window.props["EasyTV.5.EpisodeID"] == "101"
+
+
+class _CountingWindow(_Window):
+    def __init__(self):
+        super().__init__()
+        self.writes = []
+
+    def setProperty(self, key, value):
+        self.writes.append(key)
+        super().setProperty(key, value)
+
+    def clearProperty(self, key):
+        self.props.pop(key, None)
+
+
+class TestUnchangedShowsAreNotRewritten:
+    """A refresh rewrites a show's properties only when a value changed.
+
+    Each property write waits on Kodi's GUI lock; on a busy box that makes a
+    full rewrite of every show take tens of seconds.
+    """
+
+    def _tracker(self, mocker, window):
+        from resources.lib.service.episode_tracker import EpisodeTracker
+        mocker.patch("resources.lib.service.episode_tracker.is_abort_requested",
+                     return_value=False)
+        mocker.patch("resources.lib.service.episode_tracker.service_heartbeat")
+        storage = mocker.MagicMock()
+        mocker.patch("resources.lib.service.episode_tracker.get_storage",
+                     return_value=storage)
+        return EpisodeTracker(window, logger=mocker.MagicMock()), storage
+
+    def _cache(self, tracker, ep=None, **kwargs):
+        return tracker.cache_next_episode(
+            101, 5, [101], [], 1, 0, quiet=True, ep_data=dict(ep or _EP), **kwargs)
+
+    def _episode_writes(self, window):
+        return [k for k in window.writes
+                if k.startswith("EasyTV.5.") and not k.endswith(".EpRuntime")]
+
+    def test_same_values_are_not_written_again(self, mocker):
+        window = _CountingWindow()
+        tracker, _ = self._tracker(mocker, window)
+        assert self._cache(tracker) is True
+        window.writes.clear()
+
+        assert self._cache(tracker) is False
+
+        assert self._episode_writes(window) == []
+
+    def test_a_changed_value_rewrites_the_show(self, mocker):
+        window = _CountingWindow()
+        tracker, _ = self._tracker(mocker, window)
+        self._cache(tracker)
+        window.writes.clear()
+
+        self._cache(tracker, ep=dict(_EP, resume={"position": 60, "total": 600}))
+
+        assert window.props["EasyTV.5.Resume"] == "true"
+        assert "EasyTV.5.Title" in window.writes
+
+    def test_a_value_written_elsewhere_makes_the_next_refresh_rewrite(self, mocker):
+        from resources.lib.constants import PROP_WRITE_SIGNATURE
+        window = _CountingWindow()
+        tracker, _ = self._tracker(mocker, window)
+        self._cache(tracker)
+        window.props["EasyTV.5.EpisodeID"] = "999"
+        window.clearProperty(f"EasyTV.5.{PROP_WRITE_SIGNATURE}")
+
+        self._cache(tracker)
+
+        assert window.props["EasyTV.5.EpisodeID"] == "101"
+
+    def test_episode_runtime_is_always_written(self, mocker):
+        window = _CountingWindow()
+        tracker, _ = self._tracker(mocker, window)
+        self._cache(tracker)
+        window.writes.clear()
+
+        self._cache(tracker)
+
+        assert window.writes == ["EasyTV.5.EpRuntime"]
+
+    def test_unchanged_show_still_updates_playlists_and_storage(self, mocker):
+        window = _CountingWindow()
+        tracker, storage = self._tracker(mocker, window)
+        playlist = mocker.MagicMock()
+        tracker._on_update_smartplaylist = playlist
+        self._cache(tracker)
+        playlist.reset_mock()
+        storage.reset_mock()
+
+        self._cache(tracker)
+
+        playlist.assert_called_once()
+        storage.set_ondeck.assert_called_once()
+
+    def test_write_through_does_not_rewrite_the_window_properties(self, mocker):
+        window = _CountingWindow()
+        tracker, storage = self._tracker(mocker, window)
+
+        self._cache(tracker)
+
+        assert storage.set_ondeck.call_args.kwargs == {"update_window": False}
+
+    def test_transition_makes_the_next_refresh_rewrite(self, mocker):
+        window = _CountingWindow()
+        tracker, _ = self._tracker(mocker, window)
+        self._cache(tracker)
+        tracker.cache_next_episode(
+            102, "temp", [102], [], 0, 1, quiet=True,
+            ep_data=dict(_EP, episodeid=102, title="Second"))
+        tracker.transition_to_next_episode(5)
+        window.writes.clear()
+
+        self._cache(tracker)
+
+        assert window.props["EasyTV.5.Title"] == "Pilot"
