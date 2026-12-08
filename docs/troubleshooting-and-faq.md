@@ -304,7 +304,7 @@ The setting takes effect as soon as you close the settings dialog; Kodi does not
 ### Log Format
 
 ```
-2026-12-06 09:38:45.456 [DEBUG] [EasyTV.service] Reshuffling random order shows
+2026-12-06 09:38:45.456 [DEBUG] [EasyTV.service] Shuffle started | shows=[157]
 2026-12-06 09:38:50.026 [INFO ] [EasyTV.service] Refreshing show after unwatched | event=library.refresh_unwatched, show_id=157, episode_id=1714
 ```
 
