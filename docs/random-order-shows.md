@@ -222,7 +222,7 @@ When you remove a show from random order:
 4. Set to Random Playlist on launch
 5. Kids press one button, random cartoons play
 
-The clone uses its own random-order shows list, configured under its own settings. This list is separate from the main addon's and does not inherit from it. Any changes to the main addon's random-order shows do not affect the clone, and vice versa.
+The clone uses its own random-order shows list, configured under its own settings. This list is separate from the main addon's and does not inherit from it. Any changes to the main addon's random-order shows do not affect the clone, and vice versa. Like the main addon, the clone keeps a show's random episode until you watch it; when both have the same show in random order, they show the same episode. See [Clones](clones.md) for details.
 
 ---
 
