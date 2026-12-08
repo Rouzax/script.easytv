@@ -2145,7 +2145,7 @@ class ServiceDaemon:
                         write_through=write_random_through or not is_random_show,
                     )
                     _proc_cache_time += time.perf_counter() - _cache_start
-                    if not written:
+                    if written is False:
                         _proc_shows_unchanged += 1
                     
                     # Add to tracked shows

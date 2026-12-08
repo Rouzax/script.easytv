@@ -28,6 +28,9 @@ class _Window:
     def setProperty(self, key, value):
         self.props[key] = value
 
+    def clearProperty(self, key):
+        self.props.pop(key, None)
+
 
 _EP = {
     "episodeid": 101, "episode": 1, "season": 1, "title": "Pilot",
@@ -68,9 +71,6 @@ class _CountingWindow(_Window):
     def setProperty(self, key, value):
         self.writes.append(key)
         super().setProperty(key, value)
-
-    def clearProperty(self, key):
-        self.props.pop(key, None)
 
 
 class TestUnchangedShowsAreNotRewritten:
@@ -176,3 +176,43 @@ class TestUnchangedShowsAreNotRewritten:
         self._cache(tracker)
 
         assert window.props["EasyTV.5.Title"] == "Pilot"
+
+
+class _OrderWindow(_CountingWindow):
+    def __init__(self):
+        super().__init__()
+        self.ops = []
+
+    def setProperty(self, key, value):
+        self.ops.append(("set", key))
+        super().setProperty(key, value)
+
+    def clearProperty(self, key):
+        self.ops.append(("clear", key))
+        super().clearProperty(key)
+
+
+class TestWriteSignatureOrdering:
+    """Another process may write the same show while the tracker writes it.
+    The tracker clears the signature before writing and sets it last, so a
+    signature is never left over values it did not cover."""
+
+    def test_signature_cleared_before_and_set_after_the_writes(self, mocker):
+        window = _OrderWindow()
+        tracker, _ = TestUnchangedShowsAreNotRewritten()._tracker(mocker, window)
+        tracker.cache_next_episode(101, 5, [101], [], 1, 0, quiet=True,
+                                   ep_data=dict(_EP))
+        sig = "EasyTV.5.WriteSig"
+        episode_ops = [op for op in window.ops
+                       if op[1].startswith("EasyTV.5.")
+                       and not op[1].endswith(".EpRuntime")]
+        assert episode_ops[0] == ("clear", sig)
+        assert episode_ops[-1] == ("set", sig)
+
+    def test_nothing_cached_is_not_reported_as_unchanged(self, mocker):
+        window = _OrderWindow()
+        tracker, _ = TestUnchangedShowsAreNotRewritten()._tracker(mocker, window)
+        mocker.patch("resources.lib.service.episode_tracker.is_abort_requested",
+                     return_value=True)
+        assert tracker.cache_next_episode(101, 5, [101], [], 1, 0, quiet=True,
+                                          ep_data=dict(_EP)) is None

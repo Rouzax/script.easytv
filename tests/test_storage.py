@@ -1250,3 +1250,22 @@ class TestRefreshPreloadLeavesWindowAlone:
                 pass
         assert window.props[_SigWindow.SIG] == "abc"
         assert "EasyTV.5.EpisodeID" not in window.props
+
+
+def test_shared_window_update_clears_the_signature_after_its_writes():
+    """Cleared before the writes, a tracker write landing in between would set
+    a signature over the values written afterwards."""
+    ops = []
+
+    class W(_SigWindow):
+        def setProperty(self, key, value):
+            ops.append(("set", key))
+            super().setProperty(key, value)
+
+        def clearProperty(self, key):
+            ops.append(("clear", key))
+            super().clearProperty(key)
+
+    with patch("resources.lib.data.storage.WINDOW", W()):
+        SharedDatabaseStorage(MagicMock())._update_window_properties(5, dict(_DATA))
+    assert ops[-1] == ("clear", _SigWindow.SIG)

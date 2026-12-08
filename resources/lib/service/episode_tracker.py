@@ -213,7 +213,7 @@ class EpisodeTracker:
         quiet: bool = False,
         ep_data: Optional[Dict[str, Any]] = None,
         write_through: bool = True,
-    ) -> bool:
+    ) -> Optional[bool]:
         """
         Cache episode data in window properties.
         
@@ -240,7 +240,8 @@ class EpisodeTracker:
 
         Returns:
             True if the show's episode properties were written, False if
-            they already held these values (or nothing was cached).
+            they already held these values, None if nothing was cached
+            (abort requested, or the episode was not found).
         """
         # Normalize show ID
         try:
@@ -250,7 +251,7 @@ class EpisodeTracker:
         
         # Check for abort before doing work
         if is_abort_requested():
-            return False
+            return None
         
         # Signal liveness
         service_heartbeat()
@@ -270,7 +271,7 @@ class EpisodeTracker:
                     episode_id=episode_id,
                     show_id=normalized_show_id
                 )
-                return False
+                return None
             
             ep_details = ep_result['episodedetails']
         
@@ -324,6 +325,15 @@ class EpisodeTracker:
                    or self._get_property(normalized_show_id, PROP_WRITE_SIGNATURE)
                    != signature)
         if written:
+            # Another process (Browse, a sync refresh) may write this show's
+            # properties while this loop runs; it clears the signature after
+            # its writes. Clearing first and setting last means a signature
+            # is only left in place when nothing else wrote after it was
+            # cleared here. A write landing inside this loop can still be
+            # missed: there is no lock shared between Kodi's add-on processes.
+            if normalized_show_id != TEMP_SHOW_ID:
+                self._window.clearProperty(self._build_property_key(
+                    normalized_show_id, PROP_WRITE_SIGNATURE))
             for prop_name, value in values:
                 self._set_property(normalized_show_id, prop_name, value)
             if normalized_show_id != TEMP_SHOW_ID:

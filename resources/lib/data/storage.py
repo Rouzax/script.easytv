@@ -862,7 +862,6 @@ class SharedDatabaseStorage(StorageBackend):
         Only updates the core tracking properties, not display properties
         like Title, Plot, etc. which are managed by episode_tracker.
         """
-        _invalidate_write_signature(show_id)
         ondeck_list = data.get('ondeck_list', [])
         WINDOW.setProperty(
             _build_property_key(show_id, "EpisodeID"),
@@ -891,6 +890,7 @@ class SharedDatabaseStorage(StorageBackend):
             _build_property_key(show_id, "CountUnwatchedEps"),
             str(data.get('unwatched_count', 0))
         )
+        _invalidate_write_signature(show_id)
     
     def _fetch_and_set_display_properties(
         self, show_id: int, episode_id: int, db_data: Dict[str, Any]

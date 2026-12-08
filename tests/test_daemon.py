@@ -492,6 +492,10 @@ class TestProcessingBreakdown:
         fields = self._breakdown(mocker, make_daemon, written=True)
         assert fields["shows_unchanged"] == 0
 
+    def test_a_show_with_nothing_cached_is_not_counted_unchanged(self, mocker, make_daemon):
+        fields = self._breakdown(mocker, make_daemon, written=None)
+        assert fields["shows_unchanged"] == 0
+
     def test_sub_millisecond_times_are_not_dropped(self, mocker, make_daemon):
         fields = self._breakdown(mocker, make_daemon, written=True)
         assert fields["cache_ms"] >= 0.6
