@@ -12,6 +12,7 @@ def _make_shared_db(table_prefix="etv_"):
     mock_conn = MagicMock()
     db._conn = mock_conn
     db._table_prefix = table_prefix
+    db._cache_tables_ready = False
     # _get_connection returns _conn after ping/reconnect; we shortcut it
     db._get_connection = MagicMock(return_value=mock_conn)
 
@@ -899,3 +900,131 @@ class TestBatchFinalizeAfterPeerActivity:
             db.set_show_tracking(7, self._row(watched_count=2))
         conn.rollback.assert_called_once()
         assert db.batch_final_rev is None
+
+
+def _recording_db():
+    """SharedDatabase whose cursor records every SQL statement it runs."""
+    db, conn = _make_shared_db()
+    cursor = MagicMock()
+    conn.cursor.return_value = cursor
+    return db, conn, cursor
+
+
+def _sql(cursor) -> list:
+    return [" ".join(str(c.args[0]).split()) for c in cursor.execute.call_args_list
+            + cursor.executemany.call_args_list if c.args]
+
+
+class TestCacheTables:
+    """Shared duration and stream-details caches (one row per show)."""
+
+    def test_cache_tables_are_created_in_their_own_step(self):
+        db, conn, cursor = _recording_db()
+
+        def execute(sql, *_a, **_k):
+            if "duration_cache" in sql:
+                raise _DbError(1142, "denied")
+        cursor.execute.side_effect = execute
+
+        db._create_cache_tables()
+
+        assert db.cache_tables_ready is False
+
+    def test_cache_tables_ready_after_creation(self):
+        db, conn, cursor = _recording_db()
+        db._create_cache_tables()
+        assert db.cache_tables_ready is True
+        sql = " ".join(_sql(cursor))
+        assert "CREATE TABLE IF NOT EXISTS etv_duration_cache" in sql
+        assert "CREATE TABLE IF NOT EXISTS etv_streamdetails_cache" in sql
+
+    def test_write_cache_rows_does_not_bump_any_revision(self):
+        db, conn, cursor = _recording_db()
+        db.write_cache_rows("duration_cache", {5: {
+            "title": "A", "median_seconds": 1800, "episode_count": 10,
+            "calculated_at": "2026-12-08T10:00:00"}})
+        sql = " ".join(_sql(cursor))
+        assert "global_rev" not in sql and "settings_rev" not in sql
+        assert "ON DUPLICATE KEY UPDATE" in sql
+        assert conn.commit.call_count >= 1
+
+    def test_only_missing_uses_insert_ignore(self):
+        db, conn, cursor = _recording_db()
+        db.write_cache_rows("streamdetails_cache",
+                            {5: {"episode_count": 1, "episodes": {"9": {"duration": 60}}}},
+                            only_missing=True)
+        sql = _sql(cursor)
+        assert sql and sql[-1].startswith("INSERT IGNORE INTO etv_streamdetails_cache")
+        sent = cursor.executemany.call_args.args[1]
+        assert sent == [(5, 1, '{"9":{"duration":60}}')]
+
+    def test_get_cache_rows_commits_before_reading(self):
+        db, conn, cursor = _recording_db()
+        order = []
+        conn.commit.side_effect = lambda: order.append("commit")
+        cursor.execute.side_effect = lambda *a, **k: order.append("execute")
+        cursor.fetchall.return_value = [(5, 1, '{"9":{"duration":60}}')]
+
+        rows = db.get_cache_rows("streamdetails_cache")
+
+        assert order[0] == "commit"
+        assert rows == {5: {"episode_count": 1, "episodes": {"9": {"duration": 60}}}}
+
+    def test_unparsable_episodes_payload_reads_as_none(self):
+        db, conn, cursor = _recording_db()
+        cursor.fetchall.return_value = [(5, 1, "{not json")]
+        assert db.get_cache_rows("streamdetails_cache") == {
+            5: {"episode_count": 1, "episodes": None}}
+
+    def test_unknown_table_name_is_refused(self):
+        db, _conn, _cursor = _recording_db()
+        with pytest.raises(ValueError):
+            db.get_cache_rows("show_tracking")
+        with pytest.raises(ValueError):
+            db.write_cache_rows("show_tracking", {1: {}})
+
+    def test_orphans_and_migrated_old_ids_lose_cache_rows(self):
+        db, _conn, _cursor = _recording_db()
+        db._cache_tables_ready = True
+        db.get_all_stored_shows = MagicMock(return_value={
+            9: ("Gone", 2001), 4: ("Moved", 2002), 1: ("Kept", 2003)})
+        db.migrate_show_id = MagicMock(return_value=True)
+        db.delete_show_tracking = MagicMock(return_value=1)
+        db.delete_cache_rows = MagicMock()
+
+        db.validate_and_migrate_ids({40: ("Moved", 2002), 1: ("Kept", 2003)})
+
+        db.delete_cache_rows.assert_called_once()
+        assert sorted(db.delete_cache_rows.call_args.args[0]) == [4, 9]
+
+    def test_cache_row_cleanup_failure_does_not_stop_validation(self):
+        db, _conn, _cursor = _recording_db()
+        db._cache_tables_ready = True
+        db.get_all_stored_shows = MagicMock(return_value={9: ("Gone", 2001)})
+        db.delete_show_tracking = MagicMock(return_value=1)
+        db.delete_cache_rows = MagicMock(side_effect=_DbError(2013, "lost"))
+
+        assert db.validate_and_migrate_ids({1: ("Kept", 2003)}) == (0, 1, 0)
+
+    def test_fully_watched_show_keeps_cache_row(self):
+        db, _conn, cursor = _recording_db()
+        cursor.rowcount = 1
+        db.delete_show_tracking([7])
+        assert not any("_cache" in s for s in _sql(cursor))
+
+    def test_delete_cache_rows_clears_both_tables(self):
+        db, conn, cursor = _recording_db()
+        db.delete_cache_rows([4, 9])
+        sql = " ".join(_sql(cursor))
+        assert "DELETE FROM etv_duration_cache" in sql
+        assert "DELETE FROM etv_streamdetails_cache" in sql
+        assert "global_rev" not in sql
+
+    def test_clear_all_data_empties_cache_tables(self):
+        db, conn, cursor = _recording_db()
+        db._cache_tables_ready = True
+        db.clear_all_data()
+        sql = _sql(cursor)
+        assert "DELETE FROM etv_duration_cache" in sql
+        assert "DELETE FROM etv_streamdetails_cache" in sql
+        assert sql.index("DELETE FROM etv_show_tracking") < sql.index("DELETE FROM etv_duration_cache")
