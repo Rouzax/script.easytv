@@ -68,3 +68,11 @@ def test_skip_queues_part_watched_episode_behind_a_premiere_pick(builder):
 
 def test_series_only_leaves_out_part_watched_regular_episode(builder):
     assert builder(PREMIERE_ONLY, PREMIERE_MIX_IN) == []
+
+
+def test_starting_a_playlist_does_not_ask_for_a_reshuffle(builder):
+    builder(premieres=0, season_premieres=0)
+
+    shuffle_calls = [c for c in random_player.WINDOW.setProperty.call_args_list
+                     if c.args and c.args[0] == "EasyTV.random_order_shuffle"]
+    assert shuffle_calls == []

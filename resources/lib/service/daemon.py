@@ -106,7 +106,6 @@ from resources.lib.constants import (
     PROP_PLAYLIST_CONFIG,
     PROP_PLAYLIST_REGENERATE,
     PROP_PLAYLIST_RUNNING,
-    PROP_RANDOM_ORDER_SHUFFLE,
     PROP_SERVICE_PATH,
     # Service / system properties
     PROP_SERVICE_RUNNING,
@@ -505,15 +504,12 @@ class ServiceDaemon:
         2. Library Update: When LibraryMonitor detects database changes,
            refreshes the episode list for all shows
            
-        3. Random Shuffle: When addon requests shuffle via window property,
-           reshuffles episodes for all random-order shows
-           
-        4. Episode Detection: When PlaybackMonitor reports a playing episode:
+        3. Episode Detection: When PlaybackMonitor reports a playing episode:
            - For random shows: picks next random episode from combined deck
            - For sequential shows: advances to next episode in order
            - Stores next episode info in 'temp' window properties
            
-        5. Playback Progress: Every POSITION_CHECK_INTERVAL_TICKS cycles,
+        4. Playback Progress: Every POSITION_CHECK_INTERVAL_TICKS cycles,
            checks if playback has passed the completion threshold:
            - If passed: swaps 'temp' data to the show's actual properties
            - Sets nextprompt_trigger for end-of-episode prompt
@@ -534,7 +530,6 @@ class ServiceDaemon:
             self._run_step("shared_db_sync", self._check_shared_db_sync)
             self._run_step("force_sync", self._process_force_sync)
             self._run_step("sync_pending", self._process_sync_pending_shows)
-            self._run_step("shuffle_request", self._process_shuffle_request)
             self._run_step("regenerate_request", self._process_regenerate_request)
             self._run_step("episode_playback", self._process_playing_episode)
             self._run_step("playback_position", self._process_playback_position)
@@ -597,13 +592,6 @@ class ServiceDaemon:
             validate_show_selections(
                 set(self._all_shows_list), self._addon, self._log
             )
-
-    def _process_shuffle_request(self) -> None:
-        """Reshuffle random-order shows when the add-on asks for it."""
-        if self._window.getProperty(PROP_RANDOM_ORDER_SHUFFLE) == 'true':
-            self._window.setProperty(PROP_RANDOM_ORDER_SHUFFLE, 'false')
-            self._log.debug("Reshuffling random order shows")
-            self._reshuffle_random_order_shows()
 
     def _process_regenerate_request(self) -> None:
         """Regenerate the playlist when the continuation prompt asks for it."""
@@ -1270,30 +1258,21 @@ class ServiceDaemon:
         self._window.clearProperty(PROP_FORCE_SYNC)
         self._check_shared_db_sync(force=True)
 
-    def _reshuffle_random_order_shows(
-        self,
-        supplied_random_shows: Optional[List[int]] = None,
-    ) -> None:
+    def _reshuffle_random_order_shows(self, shows: List[int]) -> None:
         """
-        Reshuffle episodes for random-order shows.
-        
-        For each random-order show, picks a new random episode from
-        the combined ondeck+offdeck pool and caches it.
-        
+        Pick a new random episode for each of the given shows.
+
+        Called when shows are added to random order, so a show that only
+        had its next episode in sequence gets a random pick at once. Picks
+        from the combined ondeck+offdeck pool and caches the result.
+
         Args:
-            supplied_random_shows: Specific shows to shuffle, or None for all.
+            shows: Show IDs to give a new random pick.
         """
         assert self._episode_tracker is not None
-        self._log.debug("Shuffle started")
-        
-        if supplied_random_shows is None:
-            shows_to_shuffle = self._settings.random_order_shows
-        else:
-            shows_to_shuffle = supplied_random_shows
-        
-        self._log.debug("Shows to shuffle", shows=shows_to_shuffle)
-        
-        for random_show in shows_to_shuffle:
+        self._log.debug("Shuffle started", shows=shows)
+
+        for random_show in shows:
             # Get ondeck and offdeck lists
             try:
                 temp_ondeck_list = ast.literal_eval(

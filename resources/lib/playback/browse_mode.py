@@ -49,7 +49,6 @@ from resources.lib.constants import (
     PROP_ART_FETCHED,
     PROP_ART_SHOW_IDS,
     PROP_PLAYLIST_RUNNING,
-    PROP_RANDOM_ORDER_SHUFFLE,
 )
 from resources.lib.data.queries import (
     build_add_episode_query,
@@ -257,7 +256,6 @@ def build_episode_list(
     
     Side Effects:
         - Sets 'EasyTV.playlist_running' property when playback starts
-        - Sets 'EasyTV.random_order_shuffle' property to trigger reshuffling
         - Starts video playlist playback when user selects episodes
     
     Example:
@@ -448,9 +446,6 @@ def build_episode_list(
             
             # Reset for next iteration
             list_window.reset_state()
-            
-            # Notify service to reshuffle random order shows
-            WINDOW.setProperty(PROP_RANDOM_ORDER_SHUFFLE, 'true')
         
         # Check if we should stay open after playback
         if not config.skin_return:
@@ -461,8 +456,5 @@ def build_episode_list(
     # Cleanup
     del list_window
     del player
-    
-    # Final notification to service
-    WINDOW.setProperty(PROP_RANDOM_ORDER_SHUFFLE, 'true')
     
     log.info("Browse mode closed", event="browse.stop")

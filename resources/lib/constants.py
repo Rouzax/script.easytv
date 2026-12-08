@@ -536,8 +536,6 @@ PROP_VERSION = "EasyTV.Version"
 PROP_SERVICE_PATH = "EasyTV.ServicePath"
 # Whether a playlist is currently playing ('true'/'false'/'listview')
 PROP_PLAYLIST_RUNNING = "EasyTV.playlist_running"
-# Signal to reshuffle random order shows
-PROP_RANDOM_ORDER_SHUFFLE = "EasyTV.random_order_shuffle"
 # JSON-encoded list of show IDs with next episodes
 PROP_SHOWS_WITH_NEXT_EPISODES = "EasyTV.shows_with_next_episodes"
 # Sync revision counter for multi-instance coordination

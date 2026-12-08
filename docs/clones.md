@@ -95,7 +95,7 @@ These are architectural, not tuning issues: a clone runs the addon code but has 
 
 **"Allow multiple episodes" with random-order shows (Unwatched mode).** When "Allow multiple episodes of same TV show" is enabled and Episode Selection is Unwatched, subsequent episode picks for a random-order show are anchored to the service's cached episode rather than the clone's actual first pick. Rarely, the same episode may appear more than once within a single playlist build.
 
-**Browse episode changes on refresh.** A random-order show in a clone's Browse list may display a different episode after a manual refresh or an in-list update. The episode is re-selected randomly each time the row is rendered. This is expected behavior and consistent with how random-order shows work throughout EasyTV.
+**Browse episode changes on refresh.** A random-order show in a clone's Browse list may display a different episode after a manual refresh or an in-list update. The episode is re-selected randomly each time the row is rendered. This differs from the main addon, which keeps a random-order show's pick until that episode is watched (see [Random-Order Shows](random-order-shows.md#when-the-random-episode-changes)).
 
 ---
 
