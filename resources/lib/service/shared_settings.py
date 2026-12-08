@@ -1,0 +1,447 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+#
+#  Copyright (C) 2024-2026 Rouzax
+#
+#  SPDX-License-Identifier: GPL-3.0-or-later
+#  See LICENSE.txt for more information.
+#
+"""
+Keeps the synced settings the same on every box (multi-instance sync).
+
+The shared database holds one row per synced setting, each with a revision
+from a single counter. This component, owned by the background service:
+
+- joins a group once: the database's value wins, or this box's value seeds
+  an empty row;
+- receives rows newer than its cursor and applies them through Kodi;
+- sends the user's own edits, merging show lists with the shared value so a
+  show another box added meanwhile is kept;
+- records EasyTV's own rewrites (``settings_sync.local_write``) as this
+  box's own, never as user edits.
+
+A received value is applied only while no add-on settings dialog or add-on
+information screen is open, and while no video plays. While one is open,
+``setSetting`` either lands only in the open dialog (dropped on Cancel), or
+the information screen keeps an older copy of the settings and saves it
+over the applied value when the user presses OK in Configure; that undo
+would then look like a user edit. Applies put off this way are retried by
+the next check.
+
+State lives in ``sync_state.json`` (see ``sync_state``); this component is
+its only writer.
+
+Logging:
+    Logger: 'settings' (via get_logger)
+    Key events:
+        - settings_sync.start (INFO): Startup reconcile finished
+        - settings_sync.start_failed (WARNING): Database unreachable at start,
+          random-order picks are not written until the first receive
+        - settings_sync.join (INFO): Group joined, with changed keys
+        - settings_sync.receive (INFO): Settings received from another box
+        - settings_sync.send (INFO): A user edit sent to the other boxes
+        - settings_sync.send_failed (WARNING): Edit kept as pending
+        - settings_sync.pending_lost (INFO): A pending edit lost to a newer one
+        - settings_sync.value_rejected (WARNING): Invalid value in the database
+        - settings_sync.apply_deferred (DEBUG): Apply put off (screen or playback)
+        - settings_sync.apply_retry (WARNING): Apply still not stored after retries
+        - settings_sync.id_move (INFO): Show id moves written to the shared row
+        - settings_sync.epoch_changed (INFO): Sync data cleared, joining again
+        - settings_sync.box_conflict (WARNING): Box id used by another box
+        - settings_sync.check_error (WARNING): Background check failed
+        - settings_sync.check_recovered (INFO): Background check works again
+    See LOGGING.md for full guidelines.
+"""
+from __future__ import annotations
+
+import json
+import threading
+from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Set, Tuple
+
+from resources.lib.constants import PROP_SYNC_APPLYING, SETTINGS_DEFERRED_WARN_AFTER
+from resources.lib.data.settings_sync import (
+    GROUPS,
+    SHOW_DICT_KEYS,
+    TRACKING,
+    merge_show_dict,
+    parse_show_dict,
+    validate_value,
+)
+from resources.lib.service.sync_state import (
+    SyncState,
+    box_id,
+    host_fingerprint,
+    load_sync_state,
+    regenerate_box_id,
+    save_sync_state,
+)
+from resources.lib.utils import get_logger
+
+if TYPE_CHECKING:
+    import xbmcaddon
+    import xbmcgui
+
+    from resources.lib.data.shared_db import SharedDatabase
+
+log = get_logger('settings')
+
+ADDON_ID = 'script.easytv'
+_KEYS: Tuple[str, ...] = GROUPS[TRACKING]
+
+
+def _show_ids(value: str) -> Set[str]:
+    return set(parse_show_dict(value))
+
+
+class SharedSettings:
+    """Join, receive and send the Tracking settings of the main add-on."""
+
+    def __init__(
+        self,
+        db: SharedDatabase,
+        state_path: str,
+        db_name: str,
+        is_playing: Callable[[], bool],
+        settings_ui_open: Callable[[], bool],
+        addon_factory: Callable[[], xbmcaddon.Addon],
+        window: xbmcgui.Window,
+        notify: Callable[[int], None],
+    ) -> None:
+        self._db = db
+        self._path = state_path
+        self._db_name = db_name
+        self._is_playing = is_playing
+        self._settings_ui_open = settings_ui_open
+        self._addon_factory = addon_factory
+        self._window = window
+        self._notify = notify
+        self._state: SyncState = load_sync_state(state_path, db_name)
+        self._box_id = ''
+        self._reconciled = False
+        self._applying: Set[str] = set()
+        self._rejected: Set[Tuple[str, int]] = set()
+        self._check_failing = False
+        # The service calls in from its loop and from Kodi's settings
+        # callback; the hook can run inside either.
+        self._lock = threading.RLock()
+
+    # -- public ----------------------------------------------------------
+
+    @property
+    def reconciled(self) -> bool:
+        """True once this box has read the shared values since it started."""
+        return self._reconciled
+
+    @property
+    def applying(self) -> Set[str]:
+        """Setting ids being applied from the database right now."""
+        return set(self._applying)
+
+    def start(self) -> bool:
+        """
+        Reconcile at service start, before the first library refresh.
+
+        Returns False when the database could not be used; this box then
+        runs on its local values, marked unreconciled, until a check works.
+        """
+        with self._lock:
+            fingerprint = host_fingerprint()
+            self._box_id, _ = box_id(self._path, fingerprint)
+            try:
+                if not self._db.settings_tables_ready:
+                    raise RuntimeError("shared settings tables unavailable")
+                registered = self._db.get_box_fingerprint(self._box_id)
+                if registered is not None and registered != fingerprint:
+                    old = self._box_id
+                    self._box_id = regenerate_box_id(self._path, fingerprint)
+                    log.warning("Box id already used by another box, new id made",
+                                event="settings_sync.box_conflict",
+                                old_box_id=old, box_id=self._box_id)
+                self._db.touch_box(self._box_id, fingerprint)
+                applied = self._run()
+            except Exception as e:
+                self._state.unreconciled = True
+                self._save()
+                log.warning("Shared settings unavailable at start, using local values",
+                            event="settings_sync.start_failed", error=str(e))
+                return False
+            log.info("Shared settings reconciled", event="settings_sync.start",
+                     applied=applied, rev=self._state.last_applied_rev)
+            return True
+
+    def check(self) -> List[str]:
+        """
+        Background check: retry put-off applies, send pending edits, receive.
+
+        Returns the setting ids whose local value changed in this run.
+        Never raises.
+        """
+        with self._lock:
+            try:
+                applied = self._run()
+            except Exception as e:
+                if not self._check_failing:
+                    log.warning("Settings sync check failed", event="settings_sync.check_error",
+                                error=str(e))
+                self._check_failing = True
+                return []
+            if self._check_failing:
+                log.info("Settings sync check works again",
+                         event="settings_sync.check_recovered")
+                self._check_failing = False
+            return applied
+
+    def on_local_change(self) -> None:
+        """Send the user's edits of joined settings. Never raises."""
+        with self._lock:
+            if TRACKING not in self._state.joined:
+                return
+            addon = self._addon_factory()
+            changed = False
+            for key in _KEYS:
+                if key in self._applying:
+                    continue
+                current = validate_value(key, addon.getSetting(key))
+                snap = self._state.snapshot.get(key)
+                if current is None or (snap is not None and snap['value'] == current):
+                    continue
+                changed = True
+                seen = self._state.last_applied_rev
+                try:
+                    self._send(key, current, if_rev_at_most=None)
+                    self._state.pending.pop(key, None)
+                except Exception as e:
+                    self._state.pending[key] = seen
+                    log.warning("Settings edit kept to send later",
+                                event="settings_sync.send_failed", key=key, error=str(e))
+            if changed:
+                self._save()
+
+    def local_write(self, setting_id: str, value: str, id_moves: Dict[str, str]) -> None:
+        """
+        Hook for ``settings_sync.local_write``: EasyTV rewrote a setting.
+
+        The snapshot takes the new value, so it is not seen as a user edit.
+        Id moves after a library rebuild are written to the shared row,
+        only while that row still holds exactly the ids from before the
+        move; shows removed here because this library lacks them are never
+        removed from the shared row. Never raises.
+        """
+        with self._lock:
+            try:
+                normal = validate_value(setting_id, value)
+                if normal is None or TRACKING not in self._state.joined:
+                    return
+                snap = self._state.snapshot.get(setting_id, {'value': normal, 'rev': 0})
+                before = snap['value']
+                self._state.snapshot[setting_id] = {'value': normal, 'rev': snap['rev']}
+                if id_moves and setting_id in SHOW_DICT_KEYS:
+                    self._write_id_moves(setting_id, before, normal, id_moves)
+                self._save()
+            except Exception as e:
+                log.warning("Settings sync could not record a local rewrite",
+                            event="settings_sync.check_error", key=setting_id, error=str(e))
+
+    # -- one run ---------------------------------------------------------
+
+    def _run(self) -> List[str]:
+        rev, epoch = self._db.get_settings_meta()
+        if epoch != self._state.epoch:
+            if self._state.epoch:
+                log.info("Shared sync data was cleared, joining again",
+                         event="settings_sync.epoch_changed")
+            pending = bool(self._state.pending)
+            self._state = SyncState(epoch=epoch)
+            if pending:
+                log.info("Unsent settings edits dropped with the cleared data",
+                         event="settings_sync.pending_lost", reason="epoch")
+        applied: List[str] = []
+        if TRACKING not in self._state.joined:
+            applied += self._join()
+        if not self._busy():
+            applied += self._retry_deferred()
+        self._send_pending()
+        if rev > self._state.last_applied_rev:
+            applied += self._receive()
+        self._state.unreconciled = False
+        self._reconciled = True
+        self._save()
+        return sorted(set(applied))
+
+    def _busy(self) -> bool:
+        return bool(self._settings_ui_open() or self._is_playing())
+
+    def _join(self) -> List[str]:
+        rows = self._db.get_setting_rows(ADDON_ID, _KEYS, 0)
+        addon = self._addon_factory()
+        changes: Dict[str, Tuple[str, str]] = {}
+        for key in _KEYS:
+            local = validate_value(key, addon.getSetting(key))
+            if key in rows:
+                value, rev = rows[key]
+            elif local is None:
+                # Nothing valid to offer the other boxes; a later edit sends it.
+                continue
+            else:
+                value, rev = self._db.seed_setting(ADDON_ID, key, local, self._box_id)
+            self._state.snapshot[key] = {'value': local or '', 'rev': 0}
+            if self._apply(key, value, rev):
+                changes[key] = (local or '', self._state.snapshot[key]['value'])
+            self._state.last_applied_rev = max(self._state.last_applied_rev, rev)
+        self._state.joined.add(TRACKING)
+        log.info("Joined shared settings", event="settings_sync.join", group=TRACKING,
+                 changed={k: {'old': o, 'new': n} for k, (o, n) in changes.items()} or None)
+        if changes:
+            self._notify(len(changes))
+        return list(changes)
+
+    def _retry_deferred(self) -> List[str]:
+        applied: List[str] = []
+        for key in list(self._state.deferred):
+            since = self._state.snapshot.get(key, {}).get('rev', 0)
+            row = self._db.get_setting_rows(ADDON_ID, [key], since).get(key)
+            if row is None:
+                self._state.deferred.pop(key, None)
+                continue
+            if self._apply(key, *row):
+                applied.append(key)
+        return applied
+
+    def _receive(self) -> List[str]:
+        rows = self._db.get_setting_rows(ADDON_ID, _KEYS, self._state.last_applied_rev)
+        applied: List[str] = []
+        for key, (value, rev) in sorted(rows.items(), key=lambda item: item[1][1]):
+            snap = self._state.snapshot.get(key)
+            # This box's own write, already applied when it was sent.
+            if not (snap is not None and rev <= snap['rev']) and self._apply(key, value, rev):
+                applied.append(key)
+            self._state.last_applied_rev = max(self._state.last_applied_rev, rev)
+        if applied:
+            log.info("Settings received from other boxes", event="settings_sync.receive",
+                     keys=applied, rev=self._state.last_applied_rev)
+        return applied
+
+    def _send_pending(self) -> None:
+        for key, seen in list(self._state.pending.items()):
+            current = validate_value(key, self._addon_factory().getSetting(key))
+            if current is None:
+                self._state.pending.pop(key)
+                continue
+            if self._send(key, current, if_rev_at_most=seen) is None:
+                log.info("Unsent settings edit lost to a newer one from another box",
+                         event="settings_sync.pending_lost", key=key, seen_rev=seen)
+                row = self._db.get_setting_rows(ADDON_ID, [key], 0).get(key)
+                if row is not None:
+                    self._apply(key, *row)
+            self._state.pending.pop(key)
+
+    # -- apply and send --------------------------------------------------
+
+    def _apply(self, key: str, raw: Any, rev: int) -> bool:
+        """
+        Apply a value read from the database. True when the local value changed.
+
+        Every value is validated first. While a settings screen is open or
+        a video plays, the key is put off and retried by a later check.
+        """
+        value = validate_value(key, raw)
+        if value is None:
+            if (key, rev) not in self._rejected:
+                self._rejected.add((key, rev))
+                log.warning("Invalid shared setting ignored",
+                            event="settings_sync.value_rejected", key=key, rev=rev,
+                            length=len(raw) if isinstance(raw, str) else None)
+            return False
+        snap = self._state.snapshot.get(key)
+        local = validate_value(key, self._addon_factory().getSetting(key))
+        if local == value:
+            self._state.snapshot[key] = {'value': value, 'rev': rev}
+            self._state.deferred.pop(key, None)
+            return False
+        if self._busy():
+            self._state.deferred.setdefault(key, 0)
+            log.debug("Shared setting apply put off", event="settings_sync.apply_deferred",
+                      key=key, rev=rev)
+            return False
+        self._applying.add(key)
+        self._window.setProperty(PROP_SYNC_APPLYING, json.dumps(sorted(self._applying)))
+        # The snapshot takes the value before Kodi stores it, so the
+        # settings-changed callback this write triggers finds nothing to send.
+        self._state.snapshot[key] = {'value': value, 'rev': rev}
+        try:
+            self._addon_factory().setSetting(key, value)
+            stored = validate_value(key, self._addon_factory().getSetting(key))
+        finally:
+            self._applying.discard(key)
+            self._window.setProperty(
+                PROP_SYNC_APPLYING, json.dumps(sorted(self._applying)) if self._applying else '')
+        if stored == value:
+            self._state.deferred.pop(key, None)
+            return True
+        self._state.snapshot[key] = {'value': stored or '',
+                                     'rev': snap['rev'] if snap else 0}
+        tries = self._state.deferred.get(key, 0) + 1
+        self._state.deferred[key] = tries
+        if tries >= SETTINGS_DEFERRED_WARN_AFTER:
+            log.warning("Shared setting still not stored", event="settings_sync.apply_retry",
+                        key=key, tries=tries)
+        else:
+            log.debug("Shared setting not stored yet", event="settings_sync.apply_retry",
+                      key=key, tries=tries)
+        return False
+
+    def _send(self, key: str, current: str, if_rev_at_most: Optional[int]) -> Optional[int]:
+        """Write the user's edit; None when a conditional write lost. Errors propagate."""
+        value = current
+        if key in SHOW_DICT_KEYS:
+            row = self._db.get_setting_rows(ADDON_ID, [key], 0).get(key)
+            shared = validate_value(key, row[0]) if row else None
+            snap = self._state.snapshot.get(key, {'value': '{}'})
+            merged = merge_show_dict(parse_show_dict(shared or snap['value']),
+                                     parse_show_dict(snap['value']),
+                                     parse_show_dict(current))
+            value = validate_value(key, str(merged)) or current
+        rev = self._db.write_setting(ADDON_ID, key, value, self._box_id,
+                                     if_rev_at_most=if_rev_at_most)
+        if rev is None:
+            return None
+        log.info("Settings edit sent", event="settings_sync.send", key=key, rev=rev)
+        if value == current:
+            self._state.snapshot[key] = {'value': value, 'rev': rev}
+            return rev
+        # Shows other boxes added meanwhile come back into this box's list.
+        # Until that apply lands (it waits while a settings screen is open),
+        # the snapshot holds what this box has, under an older revision: a
+        # later save then sees no edit, and the retry finds the newer row.
+        old_rev = self._state.snapshot.get(key, {}).get('rev', 0)
+        self._state.snapshot[key] = {'value': current, 'rev': min(old_rev, rev - 1)}
+        self._apply(key, value, rev)
+        return rev
+
+    def _write_id_moves(self, key: str, before: str, after: str,
+                        id_moves: Dict[str, str]) -> None:
+        try:
+            row = self._db.get_setting_rows(ADDON_ID, [key], 0).get(key)
+            shared = validate_value(key, row[0]) if row else None
+            if row is None or shared is None or _show_ids(shared) != _show_ids(before):
+                return
+            moved: Dict[str, str] = {}
+            titles = parse_show_dict(after)
+            for show_id, title in parse_show_dict(shared).items():
+                new_id = id_moves.get(show_id, show_id)
+                moved[new_id] = titles.get(new_id, title)
+            value = validate_value(key, str(moved))
+            if value is None:
+                return
+            rev = self._db.write_setting(ADDON_ID, key, value, self._box_id,
+                                         if_rev_at_most=row[1])
+            if rev is not None:
+                self._state.snapshot[key] = {'value': after, 'rev': rev}
+                log.info("Show id moves written to the shared list",
+                         event="settings_sync.id_move", key=key, moves=id_moves, rev=rev)
+        except Exception as e:
+            log.debug("Show id moves not written", event="settings_sync.id_move",
+                      key=key, error=str(e))
+
+    def _save(self) -> None:
+        save_sync_state(self._path, self._db_name, self._state)

@@ -1,0 +1,520 @@
+"""Tests for SharedSettings: join, receive, apply, send (sync step 4)."""
+import json
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from resources.lib.constants import PROP_SYNC_APPLYING
+from resources.lib.service import shared_settings as mod
+from resources.lib.service.shared_settings import ADDON_ID, SharedSettings
+from resources.lib.service.sync_state import load_sync_state
+
+RO = 'random_order_shows'
+PS = 'include_positioned_specials'
+
+
+class FakeDB:
+    """Shared settings rows with a revision counter, like the real tables."""
+    settings_tables_ready = True
+
+    def __init__(self):
+        self.rows = {}
+        self.rev = 0
+        self.epoch = 'e1'
+        self.fail = False
+        self.boxes = {}
+        self.writes = []
+
+    def _check(self):
+        if self.fail:
+            raise ConnectionError("database down")
+
+    def get_settings_meta(self):
+        self._check()
+        return self.rev, self.epoch
+
+    def get_setting_rows(self, addon_id, setting_ids, since_rev=0):
+        self._check()
+        return {k: v for (a, k), v in self.rows.items()
+                if a == addon_id and k in setting_ids and v[1] > since_rev}
+
+    def put(self, key, value):
+        """Another box writes a row."""
+        self.rev += 1
+        self.rows[(ADDON_ID, key)] = (value, self.rev)
+        return self.rev
+
+    def write_setting(self, addon_id, setting_id, value, box_id, if_rev_at_most=None):
+        self._check()
+        current = self.rows.get((addon_id, setting_id))
+        if if_rev_at_most is not None and current and current[1] > if_rev_at_most:
+            return None
+        self.rev += 1
+        self.rows[(addon_id, setting_id)] = (value, self.rev)
+        self.writes.append((setting_id, value, box_id, if_rev_at_most))
+        return self.rev
+
+    def seed_setting(self, addon_id, setting_id, value, box_id):
+        self._check()
+        if (addon_id, setting_id) not in self.rows:
+            self.rev += 1
+            self.rows[(addon_id, setting_id)] = (value, self.rev)
+        return self.rows[(addon_id, setting_id)]
+
+    def get_box_fingerprint(self, box_id):
+        self._check()
+        return self.boxes.get(box_id)
+
+    def touch_box(self, box_id, fingerprint):
+        self._check()
+        self.boxes[box_id] = fingerprint
+
+
+class Store:
+    """One box's settings.xml as seen through fresh Addon objects."""
+
+    def __init__(self, **values):
+        self.values = {RO: "{}", PS: 'false'}
+        self.values.update(values)
+        self.drop = False
+        self.sets = []
+
+    def factory(self):
+        addon = MagicMock()
+        addon.getSetting.side_effect = lambda k: self.values.get(k, '')
+
+        def set_setting(k, v):
+            self.sets.append((k, v))
+            if not self.drop:
+                self.values[k] = v
+        addon.setSetting.side_effect = set_setting
+        return addon
+
+
+class Box:
+    def __init__(self, db, tmp_path, name='a', **values):
+        self.db = db
+        self.store = Store(**values)
+        self.flags = {'playing': False, 'ui': False}
+        self.window = MagicMock()
+        self.marker_during_set = []
+        self.notify = MagicMock()
+        self.path = str(tmp_path / f"state_{name}.json")
+        self.fp = f"Box {name}|aa:{name}"
+        real_factory = self.store.factory
+
+        def factory():
+            addon = real_factory()
+            original = addon.setSetting.side_effect
+
+            def set_and_record(k, v):
+                self.marker_during_set.append(self._marker())
+                original(k, v)
+            addon.setSetting.side_effect = set_and_record
+            return addon
+        self.sync = SharedSettings(
+            db, self.path, 'easytv_db',
+            is_playing=lambda: self.flags['playing'],
+            settings_ui_open=lambda: self.flags['ui'],
+            addon_factory=factory, window=self.window, notify=self.notify)
+
+    def _marker(self):
+        calls = [c for c in self.window.setProperty.call_args_list
+                 if c.args[0] == PROP_SYNC_APPLYING]
+        return json.loads(calls[-1].args[1]) if calls and calls[-1].args[1] else []
+
+    def start(self):
+        with patch.object(mod, 'host_fingerprint', return_value=self.fp):
+            return self.sync.start()
+
+    @property
+    def state(self):
+        return load_sync_state(self.path, 'easytv_db')
+
+
+def d(*ids):
+    return str({str(i): f'T{i}' for i in sorted(ids)})
+
+
+@pytest.fixture
+def db():
+    return FakeDB()
+
+
+# --- join ------------------------------------------------------------------
+
+def test_join_adopts_database_value(db, tmp_path):
+    rev = db.put(PS, 'true')
+    box = Box(db, tmp_path)
+    assert box.start() is True
+    assert box.store.values[PS] == 'true'
+    assert box.state.snapshot[PS] == {'value': 'true', 'rev': rev}
+    assert 'tracking' in box.state.joined
+    assert box.sync.reconciled is True
+
+
+def test_join_seeds_when_empty(db, tmp_path):
+    box = Box(db, tmp_path, **{RO: d(5)})
+    box.start()
+    assert db.rows[(ADDON_ID, RO)][0] == d(5)
+    assert db.rows[(ADDON_ID, PS)][0] == 'false'
+    assert box.state.snapshot[RO]['value'] == d(5)
+
+
+def test_join_notifies_once_with_count(db, tmp_path):
+    db.put(PS, 'true')
+    db.put(RO, d(3))
+    box = Box(db, tmp_path)
+    box.start()
+    box.notify.assert_called_once_with(2)
+
+
+def test_join_without_changes_does_not_notify(db, tmp_path):
+    db.put(PS, 'false')
+    box = Box(db, tmp_path)
+    box.start()
+    box.notify.assert_not_called()
+
+
+def test_missing_state_rejoins_never_sends(db, tmp_path):
+    db.put(RO, d(1))
+    db.put(PS, 'true')
+    box = Box(db, tmp_path, **{RO: d(2), PS: 'false'})
+    box.start()
+    assert db.writes == []
+    assert box.store.values[RO] == d(1) and box.store.values[PS] == 'true'
+
+
+def test_registered_box_with_other_fingerprint_regenerates(db, tmp_path):
+    box = Box(db, tmp_path)
+    box.start()
+    first = next(iter(db.boxes))
+    db.boxes[first] = 'Another box|bb'
+    box2 = Box(db, tmp_path)
+    with patch.object(mod, 'log') as log:
+        box2.start()
+    assert len(db.boxes) == 2
+    assert any(c.kwargs.get('event') == 'settings_sync.box_conflict'
+               for c in log.warning.call_args_list)
+
+
+# --- receive ---------------------------------------------------------------
+
+def _joined(db, tmp_path, **values):
+    box = Box(db, tmp_path, **values)
+    box.start()
+    box.notify.reset_mock()
+    return box
+
+
+def test_receive_applies_rows_newer_than_cursor(db, tmp_path):
+    box = _joined(db, tmp_path)
+    rev = db.put(PS, 'true')
+    assert box.sync.check() == [PS]
+    assert box.store.values[PS] == 'true'
+    assert box.state.last_applied_rev == rev
+    assert box.sync.check() == []
+
+
+def test_invalid_row_logged_once_per_rev(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.put(PS, 'yes')
+    with patch.object(mod, 'log') as log:
+        box.sync.check()
+        # The same row read again (cursor moved back) is not logged again.
+        box.sync._state.last_applied_rev = 0
+        box.sync.check()
+        db.put(PS, 'maybe')
+        box.sync.check()
+    events = [c.kwargs['event'] for c in log.warning.call_args_list]
+    assert events.count('settings_sync.value_rejected') == 2
+    assert box.store.values[PS] == 'false'
+
+
+# --- apply -----------------------------------------------------------------
+
+def test_marker_set_during_apply_and_cleared_after(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.put(PS, 'true')
+    box.sync.check()
+    assert box.marker_during_set[-1] == [PS]
+    assert box._marker() == []
+    assert box.sync.applying == set()
+
+
+def test_readback_mismatch_defers_and_keeps_snapshot(db, tmp_path):
+    box = _joined(db, tmp_path)
+    before = box.state.snapshot[PS]
+    db.put(PS, 'true')
+    box.store.drop = True
+    with patch.object(mod, 'log') as log:
+        for _ in range(5):
+            box.sync.check()
+    assert box.state.snapshot[PS]['value'] == 'false'
+    assert box.state.snapshot[PS]['rev'] == before['rev']
+    assert PS in box.state.deferred
+    assert any(c.kwargs.get('event') == 'settings_sync.apply_retry'
+               for c in log.warning.call_args_list)
+    box.store.drop = False
+    box.sync.check()
+    assert box.store.values[PS] == 'true' and PS not in box.state.deferred
+
+
+@pytest.mark.parametrize("flag", ['ui', 'playing'])
+def test_screen_or_playback_defers(db, tmp_path, flag):
+    box = _joined(db, tmp_path)
+    db.put(PS, 'true')
+    box.flags[flag] = True
+    assert box.sync.check() == []
+    assert box.store.values[PS] == 'false'
+    assert PS in box.state.deferred
+
+
+def test_dialog_open_defers(db, tmp_path):
+    test_screen_or_playback_defers(db, tmp_path, 'ui')
+
+
+def test_info_screen_open_defers(db, tmp_path):
+    # The info screen and the settings dialog share one condition
+    # (settings_ui_open); its Kodi side is checked on the rig (SET-7).
+    test_screen_or_playback_defers(db, tmp_path, 'ui')
+
+
+def test_playback_defers(db, tmp_path):
+    test_screen_or_playback_defers(db, tmp_path, 'playing')
+
+
+def test_deferred_key_applies_after_dialog_closes(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.put(PS, 'true')
+    box.flags['ui'] = True
+    box.sync.check()
+    box.flags['ui'] = False
+    assert box.sync.check() == [PS]
+    assert box.store.values[PS] == 'true' and box.state.deferred == {}
+
+
+def test_deferred_key_dropped_when_row_not_newer(db, tmp_path):
+    box = _joined(db, tmp_path)
+    sets_before = len(box.store.sets)
+    box.sync._state.deferred[PS] = 1
+    assert box.sync.check() == []
+    assert box.state.deferred == {}
+    assert len(box.store.sets) == sets_before
+
+
+# --- send ------------------------------------------------------------------
+
+def test_user_edit_is_sent_as_merge(db, tmp_path):
+    db.put(RO, d(1))
+    box = _joined(db, tmp_path)
+    db.put(RO, d(1, 3))
+    box.store.values[RO] = d(1, 2)
+    box.sync.on_local_change()
+    assert db.rows[(ADDON_ID, RO)][0] == d(1, 2, 3)
+    assert box.store.values[RO] == d(1, 2, 3)
+
+
+def test_concurrent_adds_on_two_boxes_both_survive(db, tmp_path):
+    db.put(RO, d(1))
+    a = _joined(db, tmp_path)
+    b = Box(db, tmp_path, name='b')
+    b.start()
+    a.store.values[RO] = d(1, 8)
+    b.store.values[RO] = d(1, 9)
+    a.sync.on_local_change()
+    b.sync.on_local_change()
+    a.sync.check()
+    b.sync.check()
+    assert a.store.values[RO] == d(1, 8, 9)
+    assert b.store.values[RO] == d(1, 8, 9)
+    assert db.rows[(ADDON_ID, RO)][0] == d(1, 8, 9)
+
+
+def test_bool_edit_is_sent(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.store.values[PS] = 'true'
+    box.sync.on_local_change()
+    assert db.rows[(ADDON_ID, PS)][0] == 'true'
+    assert box.sync.check() == []
+
+
+def test_unchanged_values_are_not_sent(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.sync.on_local_change()
+    assert db.writes == []
+
+
+def test_marked_keys_are_not_sent(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.store.values[PS] = 'true'
+    box.sync._applying = {PS}
+    box.sync.on_local_change()
+    assert db.writes == []
+
+
+def test_user_edit_in_dialog_is_sent_while_other_key_deferred(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(1)})
+    db.put(PS, 'true')
+    box.flags['ui'] = True
+    box.sync.check()
+    box.store.values[RO] = d(1, 2)
+    box.sync.on_local_change()
+    assert db.rows[(ADDON_ID, RO)][0] == d(1, 2)
+    assert db.rows[(ADDON_ID, PS)][0] == 'true'
+    assert all(w[0] != PS for w in db.writes)
+    box.flags['ui'] = False
+    box.sync.check()
+    assert box.store.values[PS] == 'true'
+
+
+def test_not_joined_sends_nothing(db, tmp_path):
+    box = Box(db, tmp_path)
+    box.store.values[PS] = 'true'
+    box.sync.on_local_change()
+    assert db.writes == []
+
+
+# --- pending ---------------------------------------------------------------
+
+def test_send_failure_goes_to_pending(db, tmp_path):
+    box = _joined(db, tmp_path)
+    seen = box.state.last_applied_rev
+    db.fail = True
+    box.store.values[PS] = 'true'
+    box.sync.on_local_change()
+    assert box.state.pending == {PS: seen}
+    db.fail = False
+    box.sync.check()
+    assert db.rows[(ADDON_ID, PS)][0] == 'true'
+    assert db.writes[-1][3] == seen
+    assert box.state.pending == {}
+
+
+def test_pending_sent_conditionally_and_newer_peer_wins(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.fail = True
+    box.store.values[PS] = 'true'
+    box.sync.on_local_change()
+    db.fail = False
+    db.put(PS, 'false')  # a peer saved after this box lost its connection
+    with patch.object(mod, 'log') as log:
+        box.sync.check()
+    assert any(c.kwargs.get('event') == 'settings_sync.pending_lost'
+               for c in log.info.call_args_list + log.warning.call_args_list)
+    assert db.rows[(ADDON_ID, PS)][0] == 'false'
+    assert box.store.values[PS] == 'false'
+    assert box.state.pending == {}
+
+
+# --- EasyTV's own writes ---------------------------------------------------
+
+def test_local_write_updates_snapshot_only(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(5, 7)})
+    box.sync.local_write(RO, d(7), {})
+    box.store.values[RO] = d(7)
+    assert box.sync._state.snapshot[RO]['value'] == d(7)
+    box.sync.on_local_change()
+    assert db.writes == []
+    assert db.rows[(ADDON_ID, RO)][0] == d(5, 7)
+
+
+def test_id_move_written_back_when_shared_row_unchanged(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(5)})
+    moved = str({'9': 'T5'})
+    box.sync.local_write(RO, moved, {'5': '9'})
+    assert db.rows[(ADDON_ID, RO)][0] == moved
+    rev = db.rows[(ADDON_ID, RO)][1]
+    assert box.sync._state.snapshot[RO] == {'value': moved, 'rev': rev}
+
+
+def test_id_move_keeps_ids_pruned_only_here(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(5, 6)})
+    box.sync.local_write(RO, str({'9': 'T5'}), {'5': '9'})
+    assert db.rows[(ADDON_ID, RO)][0] == str({'6': 'T6', '9': 'T5'})
+
+
+def test_id_move_not_written_when_shared_row_changed(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(5)})
+    db.put(RO, d(5, 8))
+    box.sync.local_write(RO, str({'9': 'T5'}), {'5': '9'})
+    assert db.rows[(ADDON_ID, RO)][0] == d(5, 8)
+
+
+def test_local_write_never_raises(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(5)})
+    db.fail = True
+    box.sync.local_write(RO, str({'9': 'T5'}), {'5': '9'})
+
+
+# --- epoch -----------------------------------------------------------------
+
+def test_new_epoch_drops_pending_and_rejoins(db, tmp_path):
+    box = _joined(db, tmp_path, **{PS: 'true'})
+    box.sync._state.pending = {RO: 3}
+    box.sync._state.deferred = {RO: 1}
+    db.rows.clear()
+    db.epoch = 'e2'
+    box.sync.check()
+    st = box.state
+    assert st.epoch == 'e2' and st.pending == {} and st.deferred == {}
+    assert db.rows[(ADDON_ID, PS)][0] == 'true'
+    assert st.last_applied_rev == max(r for _, r in db.rows.values())
+
+
+# --- unreconciled ----------------------------------------------------------
+
+def test_start_failure_marks_unreconciled(db, tmp_path):
+    db.fail = True
+    box = Box(db, tmp_path)
+    with patch.object(mod, 'log'):
+        assert box.start() is False
+    assert box.sync.reconciled is False
+    assert box.state.unreconciled is True
+
+
+def test_first_receive_clears_unreconciled(db, tmp_path):
+    db.fail = True
+    box = Box(db, tmp_path)
+    with patch.object(mod, 'log'):
+        box.start()
+    db.fail = False
+    box.sync.check()
+    assert box.sync.reconciled is True and box.state.unreconciled is False
+    assert 'tracking' in box.state.joined
+
+
+def test_check_while_down_reports_nothing_and_keeps_state(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.fail = True
+    with patch.object(mod, 'log') as log:
+        assert box.sync.check() == []
+        assert box.sync.check() == []
+    assert box.sync.reconciled is True
+    assert len([c for c in log.warning.call_args_list
+                if c.kwargs.get('event') == 'settings_sync.check_error']) == 1
+
+
+def test_merged_value_applied_after_screen_closes(db, tmp_path):
+    # Kodi 21 reports the save while the add-on information screen is still
+    # open, so the merged list waits until it closes.
+    db.put(RO, d(1))
+    box = _joined(db, tmp_path)
+    db.put(RO, d(1, 3))
+    box.store.values[RO] = d(1, 2)
+    box.flags['ui'] = True
+    box.sync.on_local_change()
+    assert db.rows[(ADDON_ID, RO)][0] == d(1, 2, 3)
+    assert box.store.values[RO] == d(1, 2)
+    box.sync.on_local_change()
+    assert len([w for w in db.writes if w[0] == RO]) == 1
+    box.flags['ui'] = False
+    box.sync.check()
+    assert box.store.values[RO] == d(1, 2, 3)
+
+
+def test_join_does_not_seed_an_unreadable_local_value(db, tmp_path):
+    box = Box(db, tmp_path, **{PS: 'garbage'})
+    box.start()
+    assert (ADDON_ID, PS) not in db.rows
+    assert (ADDON_ID, RO) in db.rows
