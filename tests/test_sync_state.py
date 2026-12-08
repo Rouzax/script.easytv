@@ -130,22 +130,18 @@ def test_regenerate_box_id(path):
     assert st.box_id(path, 'Living|aa:bb') == (new, False)
 
 
-def test_fingerprint_waits_out_busy_mac():
-    labels = {'System.FriendlyName': ['Living'] * 9,
-              'Network.MacAddress': ['Busy', 'Busy', 'aa:bb']}
-
-    def info(label):
-        return labels[label].pop(0)
-    with patch.object(st.xbmc, "getInfoLabel", side_effect=info), \
-            patch.object(st.xbmc, "sleep") as sleep:
-        assert st.host_fingerprint() == 'Living|aa:bb'
-    assert sleep.call_count == 2
-
-
-def test_fingerprint_gives_up_after_five_busy_answers():
+def test_fingerprint_does_not_wait_for_the_mac():
+    # Waiting would hold up the service start; a later check reads it.
     def info(label):
         return 'Living' if label == 'System.FriendlyName' else 'Busy'
-    with patch.object(st.xbmc, "getInfoLabel", side_effect=info) as gil, \
-            patch.object(st.xbmc, "sleep"):
+    with patch.object(st.xbmc, "getInfoLabel", side_effect=info), \
+            patch.object(st.xbmc, "sleep") as sleep:
         assert st.host_fingerprint() == 'Living|'
-    assert [c.args[0] for c in gil.call_args_list].count('Network.MacAddress') == 5
+    sleep.assert_not_called()
+
+
+def test_fingerprint_with_the_mac_known():
+    def info(label):
+        return 'Living' if label == 'System.FriendlyName' else 'aa:bb'
+    with patch.object(st.xbmc, "getInfoLabel", side_effect=info):
+        assert st.host_fingerprint() == 'Living|aa:bb'

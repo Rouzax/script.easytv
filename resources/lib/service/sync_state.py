@@ -42,8 +42,6 @@ from resources.lib.utils import get_logger
 log = get_logger('settings')
 
 STATE_VERSION = 1
-_MAC_ATTEMPTS = 5
-_MAC_WAIT_MS = 200
 
 
 @dataclass
@@ -156,19 +154,13 @@ def host_fingerprint() -> str:
     ``'<friendly name>|<MAC>'`` of this box.
 
     Kodi answers 'Busy' for the MAC address until the network info is
-    ready, so it is asked a few times; the MAC part stays empty if it
-    never becomes available.
+    ready. It is asked once, without waiting, so the service start is not
+    held up: the MAC part is then empty and settings sync reads it again
+    in a later check.
     """
     name = xbmc.getInfoLabel('System.FriendlyName')
-    mac = ''
-    for attempt in range(_MAC_ATTEMPTS):
-        value = xbmc.getInfoLabel('Network.MacAddress')
-        if value and value != 'Busy':
-            mac = value
-            break
-        if attempt < _MAC_ATTEMPTS - 1:
-            xbmc.sleep(_MAC_WAIT_MS)
-    return f"{name}|{mac}"
+    mac = xbmc.getInfoLabel('Network.MacAddress')
+    return f"{name}|{mac if mac != 'Busy' else ''}"
 
 
 def fingerprints_conflict(stored: str, current: str) -> bool:

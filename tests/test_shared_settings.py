@@ -223,6 +223,32 @@ def test_start_before_the_network_is_ready_keeps_box_id(db, tmp_path):
     assert not log.warning.called
 
 
+
+def test_identity_checked_in_a_later_check_once_the_mac_is_known(db, tmp_path):
+    # A copied system image: same state file, same id, different box.
+    first = Box(db, tmp_path)
+    first.start()
+    copy = Box(db, tmp_path)
+    copy.fp = 'Box b|'
+    copy.start()
+    assert copy.sync._box_id == first.sync._box_id
+    with patch.object(mod, 'host_fingerprint', return_value='Box b|aa:b') as fp, \
+            patch.object(mod, 'log'):
+        copy.sync.check()
+        copy.sync.check()
+    assert copy.sync._box_id != first.sync._box_id
+    assert db.boxes[copy.sync._box_id] == 'Box b|aa:b'
+    assert fp.call_count == 1
+
+
+def test_identity_not_checked_again_when_the_mac_was_known_at_start(db, tmp_path):
+    box = Box(db, tmp_path)
+    box.start()
+    with patch.object(mod, 'host_fingerprint') as fp:
+        box.sync.check()
+    fp.assert_not_called()
+
+
 # --- receive ---------------------------------------------------------------
 
 def _joined(db, tmp_path, **values):

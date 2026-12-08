@@ -121,6 +121,10 @@ class SharedSettings:
         self._state: SyncState = (load_sync_state(state_path, db_name) if db_name
                                   else SyncState())
         self._box_id = ''
+        # Read once at start without waiting for the network; until a
+        # reading with the MAC address is checked, each check reads again.
+        self._start_fingerprint = ''
+        self._identity_checked = False
         self._reconciled = False
         self._applying: Set[str] = set()
         self._rejected: Set[Tuple[str, int]] = set()
@@ -149,21 +153,9 @@ class SharedSettings:
         runs on its local values, marked unreconciled, until a check works.
         """
         with self._lock:
-            fingerprint = host_fingerprint()
-            self._box_id, _ = box_id(self._path, fingerprint)
+            self._start_fingerprint = host_fingerprint()
+            self._box_id, _ = box_id(self._path, self._start_fingerprint)
             try:
-                self._connect()
-                registered = self._db.get_box_fingerprint(self._box_id)
-                if registered is not None and fingerprint.endswith('|'):
-                    # Network not ready yet: keep the fingerprint on record.
-                    fingerprint = registered
-                if registered is not None and fingerprints_conflict(registered, fingerprint):
-                    old = self._box_id
-                    self._box_id = regenerate_box_id(self._path, fingerprint)
-                    log.warning("Box id already used by another box, new id made",
-                                event="settings_sync.box_conflict",
-                                old_box_id=old, box_id=self._box_id)
-                self._db.touch_box(self._box_id, fingerprint)
                 applied = self._run()
             except Exception as e:
                 self._state.unreconciled = True
@@ -273,8 +265,34 @@ class SharedSettings:
             self._state = load_sync_state(self._path, self._db_name)
             self._state.unreconciled = unreconciled
 
+    def _check_identity(self) -> None:
+        """
+        Make sure no other box uses this box's id (a copied system image).
+
+        Only a fingerprint with the MAC address can tell, so until one is
+        read the check runs again on each background check.
+        """
+        fingerprint = self._start_fingerprint or host_fingerprint()
+        self._start_fingerprint = ''
+        self._box_id, _ = box_id(self._path, fingerprint)
+        has_mac = not fingerprint.endswith('|')
+        registered = self._db.get_box_fingerprint(self._box_id)
+        if registered is not None and not has_mac:
+            # Network not ready yet: keep the fingerprint on record.
+            fingerprint = registered
+        if registered is not None and fingerprints_conflict(registered, fingerprint):
+            old = self._box_id
+            self._box_id = regenerate_box_id(self._path, fingerprint)
+            log.warning("Box id already used by another box, new id made",
+                        event="settings_sync.box_conflict",
+                        old_box_id=old, box_id=self._box_id)
+        self._db.touch_box(self._box_id, fingerprint)
+        self._identity_checked = has_mac
+
     def _run(self) -> List[str]:
         self._connect()
+        if not self._identity_checked:
+            self._check_identity()
         rev, epoch = self._db.get_settings_meta()
         if epoch != self._state.epoch:
             if self._state.epoch:
