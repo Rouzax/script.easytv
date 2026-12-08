@@ -867,9 +867,28 @@ class SharedDatabase:
             raise ValueError(f"Not a cache table: {table}")
         return self._table(table)
 
-    def get_cache_rows(self, table: str) -> Dict[int, Dict[str, Any]]:
+    def get_cache_counts(self, table: str) -> Dict[int, int]:
+        """Episode count per show in a shared cache table (no payload read)."""
+        name = self._cache_table(table)
+        conn = self._get_connection()
+        conn.commit()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(f"SELECT show_id, episode_count FROM {name}")
+            return {int(show_id): count for show_id, count in cursor.fetchall()}
+        finally:
+            cursor.close()
+
+    def get_cache_rows(
+        self,
+        table: str,
+        show_ids: Optional[List[int]] = None,
+    ) -> Dict[int, Dict[str, Any]]:
         """
-        Read every row of a shared cache table, keyed by show id.
+        Read rows of a shared cache table, keyed by show id.
+
+        Reads every row, or only ``show_ids`` when given (an empty list
+        reads nothing).
 
         Values are returned unvalidated (rows are untrusted input; the
         cache store checks them). An episodes payload that is not valid
@@ -877,11 +896,21 @@ class SharedDatabase:
         """
         name = self._cache_table(table)
         columns = _CACHE_COLUMNS[table]
+        if show_ids is not None and not show_ids:
+            return {}
+        sql = f"SELECT show_id, {', '.join(columns)} FROM {name}"
+        params: List[int] = []
+        if show_ids is not None:
+            params = [int(i) for i in show_ids]
+            sql += f" WHERE show_id IN ({','.join(['%s'] * len(params))})"
         conn = self._get_connection()
         conn.commit()
         cursor = conn.cursor()
         try:
-            cursor.execute(f"SELECT show_id, {', '.join(columns)} FROM {name}")
+            if params:
+                cursor.execute(sql, params)
+            else:
+                cursor.execute(sql)
             rows: Dict[int, Dict[str, Any]] = {}
             for show_id, *values in cursor.fetchall():
                 row = dict(zip(columns, values))

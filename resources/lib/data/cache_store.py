@@ -194,19 +194,40 @@ def load_analysis_caches(db: Optional[SharedDatabase]) -> AnalysisCaches:
     try:
         duration, bad_d, _ = _checked(
             db.get_cache_rows('duration_cache'), valid_duration_row)
+
+        # Stream-details payloads are large. A show whose shared row has the
+        # same episode count as this box's own entry was analysed from the
+        # same library, so the local payload is used and the shared one is
+        # not read; only shows this box lacks or counts differently are.
+        local_sd_shows = local_streamdetails.get('shows', {})
+        reused: Dict[int, Dict[str, Any]] = {}
+        to_read = []
+        for show_id, count in db.get_cache_counts('streamdetails_cache').items():
+            entry = local_sd_shows.get(str(show_id))
+            if (isinstance(entry, dict) and entry.get('episodes')
+                    and entry.get('episode_count') == count):
+                reused[show_id] = entry
+            else:
+                to_read.append(show_id)
         streamdetails, bad_s, bad_eps = _checked(
-            db.get_cache_rows('streamdetails_cache'), valid_streamdetails_row,
-            _episode_count)
+            db.get_cache_rows('streamdetails_cache', show_ids=to_read)
+            if to_read else {},
+            valid_streamdetails_row, _episode_count)
         if bad_d or bad_s or bad_eps:
             log.warning("Invalid shared cache rows dropped",
                         event="cache.rows_invalid", duration_rows=bad_d,
                         streamdetails_rows=bad_s, episodes=bad_eps)
+        in_database = set(streamdetails) | set(reused) | set(to_read)
+        streamdetails.update(reused)
 
-        local_d, _, _ = _checked(local_duration.get('shows', {}), valid_duration_row)
-        local_s, _, _ = _checked(local_streamdetails.get('shows', {}),
-                                 valid_streamdetails_row, _episode_count)
-        seed_d = {k: v for k, v in local_d.items() if k not in duration}
-        seed_s = {k: v for k, v in local_s.items() if k not in streamdetails}
+        seed_d, _, _ = _checked(
+            {k: v for k, v in local_duration.get('shows', {}).items()
+             if not _is_id(k) or int(k) not in duration},
+            valid_duration_row)
+        seed_s, _, _ = _checked(
+            {k: v for k, v in local_sd_shows.items()
+             if not _is_id(k) or int(k) not in in_database},
+            valid_streamdetails_row, _episode_count)
         if seed_d:
             db.write_cache_rows('duration_cache', seed_d, only_missing=True)
         if seed_s:

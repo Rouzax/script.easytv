@@ -1028,3 +1028,27 @@ class TestCacheTables:
         assert "DELETE FROM etv_duration_cache" in sql
         assert "DELETE FROM etv_streamdetails_cache" in sql
         assert sql.index("DELETE FROM etv_show_tracking") < sql.index("DELETE FROM etv_duration_cache")
+
+
+class TestCacheRowSelection:
+    """Reading only what a box lacks keeps a warm start as fast as before."""
+
+    def test_get_cache_counts_reads_no_payload(self):
+        db, conn, cursor = _recording_db()
+        cursor.fetchall.return_value = [(5, 10), (6, 3)]
+        assert db.get_cache_counts("streamdetails_cache") == {5: 10, 6: 3}
+        sql = _sql(cursor)[-1]
+        assert sql == "SELECT show_id, episode_count FROM etv_streamdetails_cache"
+        assert conn.commit.call_count >= 1
+
+    def test_get_cache_rows_for_some_shows(self):
+        db, conn, cursor = _recording_db()
+        cursor.fetchall.return_value = [(6, 3, "{}")]
+        db.get_cache_rows("streamdetails_cache", show_ids=[6, 7])
+        assert _sql(cursor)[-1].endswith("WHERE show_id IN (%s,%s)")
+        assert cursor.execute.call_args.args[1] == [6, 7]
+
+    def test_no_show_ids_reads_nothing(self):
+        db, conn, cursor = _recording_db()
+        assert db.get_cache_rows("streamdetails_cache", show_ids=[]) == {}
+        cursor.execute.assert_not_called()

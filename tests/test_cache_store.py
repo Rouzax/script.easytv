@@ -40,7 +40,14 @@ def _db(duration_rows=None, sd_rows=None):
     db = MagicMock()
     db.cache_tables_ready = True
     rows = {"duration_cache": duration_rows or {}, "streamdetails_cache": sd_rows or {}}
-    db.get_cache_rows.side_effect = lambda table: rows[table]
+
+    def get_rows(table, show_ids=None):
+        got = rows[table]
+        return got if show_ids is None else {k: v for k, v in got.items() if k in set(show_ids)}
+
+    db.get_cache_rows.side_effect = get_rows
+    db.get_cache_counts.side_effect = lambda table: {
+        k: v.get("episode_count") for k, v in rows[table].items()}
     return db
 
 
@@ -211,3 +218,29 @@ def test_float_durations_are_accepted():
     assert valid_duration_row(dict(DUR, median_seconds=2580.0)) is not None
     row = dict(SD, episodes={"1001": dict(EP, duration=2640.5)})
     assert valid_streamdetails_row(row)["episodes"]["1001"]["duration"] == 2640.5
+
+
+def test_matching_counts_reuse_local_payloads_without_reading_them(files):
+    files["streamdetails"] = _json({"5": dict(SD), "6": dict(SD, episode_count=3)})
+    db = _db(None, {5: dict(SD, episodes={"1001": dict(EP, duration=1)}),
+                    6: dict(SD), 7: dict(SD)})
+
+    loaded = load_analysis_caches(db)
+
+    # Show 5 matches by count: the local payload is used and not re-read.
+    assert loaded.streamdetails["shows"]["5"] == SD
+    # Show 6 differs by count and show 7 is missing locally: both read.
+    assert loaded.streamdetails["shows"]["6"] == SD
+    assert loaded.streamdetails["shows"]["7"] == SD
+    fetched = [c for c in db.get_cache_rows.call_args_list
+               if c.args[0] == "streamdetails_cache"]
+    assert len(fetched) == 1
+    assert sorted(fetched[0].kwargs["show_ids"]) == [6, 7]
+
+
+def test_warm_box_reads_no_streamdetails_payloads(files):
+    files["streamdetails"] = _json({"5": dict(SD)})
+    db = _db(None, {5: dict(SD)})
+    load_analysis_caches(db)
+    assert not [c for c in db.get_cache_rows.call_args_list
+                if c.args[0] == "streamdetails_cache"]
