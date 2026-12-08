@@ -71,6 +71,7 @@ from resources.lib.data.settings_sync import (
 from resources.lib.service.sync_state import (
     SyncState,
     box_id,
+    fingerprints_conflict,
     host_fingerprint,
     load_sync_state,
     regenerate_box_id,
@@ -153,7 +154,10 @@ class SharedSettings:
             try:
                 self._connect()
                 registered = self._db.get_box_fingerprint(self._box_id)
-                if registered is not None and registered != fingerprint:
+                if registered is not None and fingerprint.endswith('|'):
+                    # Network not ready yet: keep the fingerprint on record.
+                    fingerprint = registered
+                if registered is not None and fingerprints_conflict(registered, fingerprint):
                     old = self._box_id
                     self._box_id = regenerate_box_id(self._path, fingerprint)
                     log.warning("Box id already used by another box, new id made",

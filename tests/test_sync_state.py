@@ -101,6 +101,28 @@ def test_unknown_mac_does_not_regenerate(path):
     assert st.box_id(path, 'Living|') == (first, False)
 
 
+def test_box_id_kept_when_first_start_had_no_mac(path):
+    first, _ = st.box_id(path, 'Living|')
+    assert st.box_id(path, 'Living|aa:bb') == (first, False)
+    assert st.box_id(path, 'Living|aa:bb') == (first, False)
+
+
+def test_box_id_replacement_logs_no_name_or_mac(path):
+    st.box_id(path, 'Living|aa:bb')
+    with patch.object(st, "log") as log:
+        st.box_id(path, 'Bedroom|cc:dd')
+    logged = str(log.warning.call_args)
+    for private in ('Living', 'Bedroom', 'aa:bb', 'cc:dd'):
+        assert private not in logged
+
+
+def test_fingerprints_conflict_only_when_both_have_a_mac():
+    assert st.fingerprints_conflict('Living|aa:bb', 'Bedroom|cc:dd')
+    assert not st.fingerprints_conflict('Living|aa:bb', 'Living|aa:bb')
+    assert not st.fingerprints_conflict('Living|aa:bb', 'Living|')
+    assert not st.fingerprints_conflict('Living|', 'Living|aa:bb')
+
+
 def test_regenerate_box_id(path):
     first, _ = st.box_id(path, 'Living|aa:bb')
     new = st.regenerate_box_id(path, 'Living|aa:bb')

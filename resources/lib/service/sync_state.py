@@ -33,7 +33,7 @@ import json
 import os
 import uuid
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, Set, Tuple
+from typing import Any, Dict, Optional, Set, Tuple
 
 import xbmc
 
@@ -171,8 +171,21 @@ def host_fingerprint() -> str:
     return f"{name}|{mac}"
 
 
-def _store_box(path: str, data: Dict[str, Any], fingerprint: str) -> str:
-    new_id = str(uuid.uuid4())
+def fingerprints_conflict(stored: str, current: str) -> bool:
+    """
+    Whether two fingerprints belong to different boxes.
+
+    One without a MAC (the network was not ready yet) cannot tell another
+    box from this one, so it never conflicts.
+    """
+    if stored.endswith('|') or current.endswith('|'):
+        return False
+    return stored != current
+
+
+def _store_box(path: str, data: Dict[str, Any], fingerprint: str,
+               box_id: Optional[str] = None) -> str:
+    new_id = box_id or str(uuid.uuid4())
     data['box'] = {'id': new_id, 'fingerprint': fingerprint}
     data['version'] = STATE_VERSION
     _write(path, data)
@@ -194,12 +207,16 @@ def box_id(path: str, fingerprint: str) -> Tuple[str, bool]:
     box = data.get('box')
     if isinstance(box, dict) and isinstance(box.get('id'), str) and box['id']:
         stored = box.get('fingerprint')
-        if stored == fingerprint or fingerprint.endswith('|'):
+        stored = stored if isinstance(stored, str) else ''
+        if not fingerprints_conflict(stored, fingerprint):
+            if stored != fingerprint and not fingerprint.endswith('|'):
+                # The first start had no MAC: record the full fingerprint.
+                _store_box(path, data, fingerprint, box['id'])
             return box['id'], False
         new_id = _store_box(path, data, fingerprint)
+        # The fingerprint holds the box's name and MAC address: not logged.
         log.warning("Box id replaced, fingerprint changed",
-                    event="sync_state.box_regenerated",
-                    old_fingerprint=stored, fingerprint=fingerprint)
+                    event="sync_state.box_regenerated", box_id=new_id)
         return new_id, True
     return _store_box(path, data, fingerprint), False
 

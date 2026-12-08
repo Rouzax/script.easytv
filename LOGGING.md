@@ -534,7 +534,7 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 |-------|-------|-------------|
 | `sync_state.load_error` | WARNING | `sync_state.json` could not be read; this box joins again and takes the shared values. Field: `error` |
 | `sync_state.save_error` | WARNING | `sync_state.json` could not be written. Field: `error` |
-| `sync_state.box_regenerated` | WARNING | This box's id was replaced because its name or network address changed (a copied system image or new hardware). Fields: `old_fingerprint`, `fingerprint` |
+| `sync_state.box_regenerated` | WARNING | This box's id was replaced because its name or network address changed (a copied system image or new hardware). Field: `box_id` (the new id; the name and network address are not logged) |
 
 ### settings Events for Synced Settings (Logger: 'daemon')
 

@@ -210,6 +210,19 @@ def test_registered_box_with_other_fingerprint_regenerates(db, tmp_path):
                for c in log.warning.call_args_list)
 
 
+
+def test_start_before_the_network_is_ready_keeps_box_id(db, tmp_path):
+    box = Box(db, tmp_path)
+    box.start()
+    slow = Box(db, tmp_path)
+    slow.fp = 'Box a|'
+    with patch.object(mod, 'log') as log:
+        slow.start()
+    assert db.boxes == {box.sync._box_id: 'Box a|aa:a'}
+    assert slow.sync._box_id == box.sync._box_id
+    assert not log.warning.called
+
+
 # --- receive ---------------------------------------------------------------
 
 def _joined(db, tmp_path, **values):
