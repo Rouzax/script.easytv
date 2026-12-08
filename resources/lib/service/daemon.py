@@ -2423,7 +2423,11 @@ class ServiceDaemon:
 
         # Last, so a send happens only after this box acted on the change.
         if self._shared_settings is not None and not received_keys:
-            self._shared_settings.on_local_change()
+            merged = self._shared_settings.on_local_change()
+            # Other boxes' changes merged into the send: handled now, so
+            # the settings callback for that write finds nothing new.
+            if merged:
+                self._apply_received_settings(set(merged))
 
     def load_initial_settings(self) -> None:
         """

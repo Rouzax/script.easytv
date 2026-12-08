@@ -419,6 +419,31 @@ def test_pending_sent_conditionally_and_newer_peer_wins(db, tmp_path):
     assert box.state.pending == {}
 
 
+
+def test_send_reports_keys_merged_in_from_other_boxes(db, tmp_path):
+    # The service must handle another box's show as received, not as an
+    # add by this box's user (which would make a random pick for it here).
+    db.put(RO, d(1))
+    a = _joined(db, tmp_path)
+    b = Box(db, tmp_path, name='b')
+    b.start()
+    a.store.values[RO] = d(1, 8)
+    assert a.sync.on_local_change() == []
+    b.store.values[RO] = d(1, 9)
+    assert b.sync.on_local_change() == [RO]
+    assert b.store.values[RO] == d(1, 8, 9)
+
+
+def test_lost_pending_edit_reports_the_applied_key(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.fail = True
+    box.store.values[PS] = 'true'
+    box.sync.on_local_change()
+    db.fail = False
+    db.put(PS, 'false')
+    assert box.sync.check() == [PS]
+
+
 # --- EasyTV's own writes ---------------------------------------------------
 
 def test_local_write_updates_snapshot_only(db, tmp_path):

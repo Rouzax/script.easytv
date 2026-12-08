@@ -826,6 +826,23 @@ class TestSettingsSyncWiring:
 
     @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
     @patch('resources.lib.service.daemon.load_settings')
+    def test_values_merged_in_on_send_are_handled_as_received(self, mock_load, _sync):
+        d = self._daemon()
+        loads = []
+        mock_load.side_effect = lambda **kw: loads.append(kw.get('received_keys')) \
+            or MagicMock(include_positioned_specials=False, maintainsmartplaylist=False,
+                         received_random_changes=[7])
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.return_value = ''
+        d._shared_settings.on_local_change.return_value = ['random_order_shows']
+        with patch.object(type(d), '_adopt_shared_rows') as adopt:
+            d._on_settings_changed()
+        assert loads == [None, {'random_order_shows'}]
+        adopt.assert_called_once_with([7])
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
     def test_marker_means_received_not_sent(self, mock_load, _sync):
         d = self._daemon()
         mock_load.return_value = MagicMock(include_positioned_specials=False,
