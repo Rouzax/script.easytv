@@ -1,0 +1,129 @@
+"""Tests for the local sync state file and box identity."""
+import json
+import os
+from unittest.mock import patch
+
+import pytest
+
+from resources.lib.service import sync_state as st
+
+
+@pytest.fixture
+def path(tmp_path):
+    return str(tmp_path / "sync_state.json")
+
+
+def test_missing_file_means_not_joined(path):
+    state = st.load_sync_state(path, 'db')
+    assert state == st.SyncState()
+    assert state.joined == set()
+
+
+@pytest.mark.parametrize("content", ["{not json", "[1, 2]", '{"version": 1, "databases": []}'])
+def test_unreadable_file_means_not_joined(path, content):
+    with open(path, "w") as fh:
+        fh.write(content)
+    with patch.object(st, "log") as log:
+        assert st.load_sync_state(path, 'db') == st.SyncState()
+    assert log.warning.call_args.kwargs["event"] == "sync_state.load_error"
+
+
+def test_round_trip_per_database_name(path):
+    a = st.SyncState(epoch='e1', joined={'tracking'},
+                     snapshot={'random_order_shows': {'value': "{'5': 'A'}", 'rev': 3}},
+                     last_applied_rev=3, pending={'include_positioned_specials': 2},
+                     deferred={'random_order_shows': 1}, unreconciled=True)
+    b = st.SyncState(epoch='e2')
+    assert st.save_sync_state(path, 'a', a)
+    assert st.save_sync_state(path, 'b', b)
+    assert st.load_sync_state(path, 'a') == a
+    assert st.load_sync_state(path, 'b') == b
+    a.last_applied_rev = 4
+    assert st.save_sync_state(path, 'a', a)
+    assert st.load_sync_state(path, 'b') == b
+    assert isinstance(st.load_sync_state(path, 'a').joined, set)
+
+
+def test_bad_fields_fall_back_to_defaults(path):
+    with open(path, "w") as fh:
+        json.dump({"version": 1, "databases": {"db": {
+            "epoch": 5, "joined": "tracking", "snapshot": [], "last_applied_rev": "x",
+            "pending": {"a": "b"}, "deferred": None, "unreconciled": "yes"}}}, fh)
+    assert st.load_sync_state(path, 'db') == st.SyncState()
+
+
+def test_save_is_atomic(path):
+    assert st.save_sync_state(path, 'db', st.SyncState(epoch='old'))
+    with open(path) as fh:
+        before = fh.read()
+    calls = []
+    real_replace = os.replace
+
+    def replace(src, dst):
+        calls.append((src, dst))
+        return real_replace(src, dst)
+    with patch.object(st.os, "replace", side_effect=replace):
+        assert st.save_sync_state(path, 'db', st.SyncState(epoch='new'))
+    assert calls and os.path.dirname(calls[0][0]) == os.path.dirname(path)
+    assert calls[0][1] == path
+
+    with patch.object(st.os, "replace", side_effect=OSError("disk full")):
+        assert st.save_sync_state(path, 'db', st.SyncState(epoch='newer')) is False
+    with open(path) as fh:
+        assert json.load(fh)["databases"]["db"]["epoch"] == "new"
+    assert before != ""
+
+
+def test_box_id_is_stable_for_same_fingerprint(path):
+    first, regenerated = st.box_id(path, 'Living|aa:bb')
+    assert regenerated is False and len(first) == 36
+    again, regenerated = st.box_id(path, 'Living|aa:bb')
+    assert (again, regenerated) == (first, False)
+
+
+def test_box_id_keeps_database_state(path):
+    st.save_sync_state(path, 'db', st.SyncState(epoch='e'))
+    st.box_id(path, 'Living|aa:bb')
+    assert st.load_sync_state(path, 'db').epoch == 'e'
+
+
+def test_box_id_regenerates_when_fingerprint_differs(path):
+    first, _ = st.box_id(path, 'Living|aa:bb')
+    with patch.object(st, "log") as log:
+        second, regenerated = st.box_id(path, 'Bedroom|cc:dd')
+    assert regenerated is True and second != first
+    assert log.warning.call_args.kwargs["event"] == "sync_state.box_regenerated"
+    assert st.box_id(path, 'Bedroom|cc:dd') == (second, False)
+
+
+def test_unknown_mac_does_not_regenerate(path):
+    first, _ = st.box_id(path, 'Living|aa:bb')
+    assert st.box_id(path, 'Living|') == (first, False)
+
+
+def test_regenerate_box_id(path):
+    first, _ = st.box_id(path, 'Living|aa:bb')
+    new = st.regenerate_box_id(path, 'Living|aa:bb')
+    assert new != first
+    assert st.box_id(path, 'Living|aa:bb') == (new, False)
+
+
+def test_fingerprint_waits_out_busy_mac():
+    labels = {'System.FriendlyName': ['Living'] * 9,
+              'Network.MacAddress': ['Busy', 'Busy', 'aa:bb']}
+
+    def info(label):
+        return labels[label].pop(0)
+    with patch.object(st.xbmc, "getInfoLabel", side_effect=info), \
+            patch.object(st.xbmc, "sleep") as sleep:
+        assert st.host_fingerprint() == 'Living|aa:bb'
+    assert sleep.call_count == 2
+
+
+def test_fingerprint_gives_up_after_five_busy_answers():
+    def info(label):
+        return 'Living' if label == 'System.FriendlyName' else 'Busy'
+    with patch.object(st.xbmc, "getInfoLabel", side_effect=info) as gil, \
+            patch.object(st.xbmc, "sleep"):
+        assert st.host_fingerprint() == 'Living|'
+    assert [c.args[0] for c in gil.call_args_list].count('Network.MacAddress') == 5

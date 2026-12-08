@@ -508,6 +508,13 @@ DURATION_CACHE_VERSION = 1
 RANDOM_PICKS_FILENAME = "random_picks.json"
 RANDOM_PICKS_VERSION = 1
 
+# =============================================================================
+# Settings sync
+# =============================================================================
+# Local state of settings sync (box id, joined groups, received revisions),
+# written only by the background service
+SYNC_STATE_FILENAME = "sync_state.json"
+
 # Prefix of the per-show window properties (EasyTV.<show_id>.<name>)
 PROPERTY_PREFIX = "EasyTV"
 
