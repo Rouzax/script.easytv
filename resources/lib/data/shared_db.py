@@ -989,6 +989,31 @@ class SharedDatabase:
         finally:
             cursor.close()
 
+    def delete_cache_rows_not_in(self, library_ids: Set[int]) -> None:
+        """
+        Delete both caches' rows of shows not in ``library_ids``.
+
+        An empty set deletes nothing, so a failed library query cannot
+        empty the caches. Errors propagate.
+        """
+        if not library_ids or not self._cache_tables_ready:
+            return
+        ids = sorted(int(i) for i in library_ids)
+        placeholders = ",".join(["%s"] * len(ids))
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            for table in _CACHE_COLUMNS:
+                cursor.execute(
+                    f"DELETE FROM {self._table(table)} WHERE show_id NOT IN ({placeholders})",
+                    ids)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
     def _table(self, name: str) -> str:
         """
         Get the full table name with optional prefix.

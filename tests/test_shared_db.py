@@ -1052,3 +1052,20 @@ class TestCacheRowSelection:
         db, conn, cursor = _recording_db()
         assert db.get_cache_rows("streamdetails_cache", show_ids=[]) == {}
         cursor.execute.assert_not_called()
+
+
+class TestCacheRowsOutsideTheLibrary:
+    def test_rows_of_shows_not_in_the_library_are_deleted(self):
+        db, conn, cursor = _recording_db()
+        db._cache_tables_ready = True
+        db.delete_cache_rows_not_in({4, 9})
+        sql = _sql(cursor)
+        assert "DELETE FROM etv_duration_cache WHERE show_id NOT IN (%s,%s)" in sql
+        assert "DELETE FROM etv_streamdetails_cache WHERE show_id NOT IN (%s,%s)" in sql
+        assert conn.commit.call_count >= 1
+
+    def test_empty_library_deletes_nothing(self):
+        db, conn, cursor = _recording_db()
+        db._cache_tables_ready = True
+        db.delete_cache_rows_not_in(set())
+        cursor.execute.assert_not_called()

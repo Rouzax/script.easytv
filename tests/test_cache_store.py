@@ -83,7 +83,7 @@ def test_shared_load_reads_rows_in_json_shape(files):
     assert loaded.streamdetails["shows"] == {"5": SD}
 
 
-def test_shared_load_seeds_shows_missing_from_the_database(files):
+def test_shared_load_uses_local_entries_for_shows_the_database_lacks(files):
     files["duration"] = _json({"5": dict(DUR), "6": dict(DUR, title="Six")})
     files["streamdetails"] = _json({"6": dict(SD)})
     db = _db({5: dict(DUR)})
@@ -92,24 +92,48 @@ def test_shared_load_seeds_shows_missing_from_the_database(files):
 
     assert set(loaded.duration["shows"]) == {"5", "6"}
     assert loaded.streamdetails["shows"] == {"6": SD}
+    # Nothing is written while loading: only the refreshed, pruned cache
+    # may go to the database.
+    db.write_cache_rows.assert_not_called()
+
+
+def test_save_seeds_only_shows_still_in_the_refreshed_cache(files):
+    files["duration"] = _json({"6": dict(DUR), "9": dict(DUR, title="Gone")})
+    files["streamdetails"] = _json({"6": dict(SD), "9": dict(SD)})
+    db = _db()
+    loaded = load_analysis_caches(db)
+    # Show 9 left the library: the refresh's pruned cache no longer has it.
+    duration = {"version": 1, "shows": {"6": dict(DUR)}}
+    streamdetails = {"version": 1, "shows": {"6": dict(SD)}}
+
+    save_analysis_caches(db, loaded, duration, set(), streamdetails, set())
+
     seeded = {c.args[0]: c.args[1] for c in db.write_cache_rows.call_args_list
               if c.kwargs.get("only_missing")}
     assert set(seeded["duration_cache"]) == {6}
     assert set(seeded["streamdetails_cache"]) == {6}
 
 
-def test_nothing_to_seed_writes_nothing(files):
+def test_invalid_database_row_is_repaired_by_upsert(files):
     files["duration"] = _json({"5": dict(DUR)})
-    db = _db({5: dict(DUR)})
-    load_analysis_caches(db)
-    db.write_cache_rows.assert_not_called()
+    db = _db({5: dict(DUR, median_seconds="bad")})
+    loaded = load_analysis_caches(db)
+    assert loaded.duration["shows"] == {"5": DUR}
+
+    save_analysis_caches(db, loaded, loaded.duration, set(),
+                         loaded.streamdetails, set())
+
+    upserts = [c for c in db.write_cache_rows.call_args_list
+               if not c.kwargs.get("only_missing")]
+    assert [(c.args[0], set(c.args[1])) for c in upserts] == [("duration_cache", {5})]
 
 
-def test_invalid_local_entries_are_not_seeded(files):
+def test_invalid_local_entries_are_not_used_or_seeded(files):
     files["duration"] = _json({"6": dict(DUR, median_seconds="900"), "x": dict(DUR)})
     db = _db()
     loaded = load_analysis_caches(db)
     assert loaded.duration["shows"] == {}
+    save_analysis_caches(db, loaded, loaded.duration, set(), loaded.streamdetails, set())
     db.write_cache_rows.assert_not_called()
 
 

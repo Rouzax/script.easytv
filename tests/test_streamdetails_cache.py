@@ -232,3 +232,19 @@ class TestGetEpisodeDuration:
     def test_missing_duration_key(self):
         cache = self._cache({'100': {'episodes': {'50': {'resolution': '1080p'}}}})
         assert get_episode_duration(cache, 100, 50) == 0
+
+
+class TestEpisodeIdsAfterRebuild:
+    """A rebuild changes episode ids; a payload keyed by none of them is stale."""
+
+    def test_no_current_episode_in_payload_means_requery(self):
+        cache = {'shows': {'5': {'episode_count': 2,
+                                 'episodes': {'901': {}, '902': {}}}}}
+        assert get_shows_needing_streamdetails(cache, {5: 2}, {5: {101, 102}}) == {5}
+
+    def test_partial_overlap_keeps_the_payload(self):
+        # Episodes without video streams are never stored, so a payload can
+        # legitimately lack some of the show's episodes.
+        cache = {'shows': {'5': {'episode_count': 2, 'episodes': {'101': {}}}}}
+        assert get_shows_needing_streamdetails(cache, {5: 2}, {5: {101, 102}}) == set()
+        assert get_shows_needing_streamdetails(cache, {5: 2}) == set()

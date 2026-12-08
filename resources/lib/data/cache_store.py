@@ -33,7 +33,7 @@ Logging:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Set
 
 from resources.lib.constants import DURATION_CACHE_VERSION, STREAMDETAILS_CACHE_VERSION
@@ -70,6 +70,10 @@ class AnalysisCaches:
     local_duration: Dict[str, Any]
     local_streamdetails: Dict[str, Any]
     shared: bool
+    # Per table: shows the database lacks (filled from this box's JSON for
+    # this refresh) and shows whose database row failed validation.
+    missing: Dict[str, Set[int]] = field(default_factory=dict)
+    invalid: Dict[str, Set[int]] = field(default_factory=dict)
 
 
 def _is_number(value: Any, high: int) -> bool:
@@ -152,14 +156,16 @@ def _checked(
     rows: Dict[Any, Any],
     check: Callable[[Any], Optional[Dict[str, Any]]],
     episodes_of: Optional[Callable[[Any], int]] = None,
-) -> tuple[Dict[int, Dict[str, Any]], int, int]:
-    """Checked rows keyed by int id, plus counts of dropped rows and episodes."""
+) -> tuple[Dict[int, Dict[str, Any]], Set[int], int]:
+    """Checked rows keyed by int id, the ids of dropped rows, dropped episodes."""
     kept: Dict[int, Dict[str, Any]] = {}
-    dropped_rows = dropped_episodes = 0
+    dropped_rows: Set[int] = set()
+    dropped_episodes = 0
     for key, row in rows.items():
         entry = check(row) if _is_id(key) else None
         if entry is None:
-            dropped_rows += 1
+            if _is_id(key):
+                dropped_rows.add(int(key))
             continue
         if episodes_of is not None:
             dropped_episodes += episodes_of(row) - len(entry['episodes'])
@@ -177,12 +183,14 @@ def _as_cache(version: int, shows: Dict[int, Dict[str, Any]]) -> Dict[str, Any]:
 
 def load_analysis_caches(db: Optional[SharedDatabase]) -> AnalysisCaches:
     """
-    Load both caches for a bulk refresh.
+    Load both caches for a bulk refresh. Writes nothing.
 
-    Shared mode returns the database's rows, plus any show this box's JSON
-    has and the database lacks, which is also written to the database
-    (seeding; existing rows win). Any database error falls back to the
-    JSON files for this refresh.
+    Shared mode returns the database's rows, plus this box's own entry for
+    any show whose database row is missing or invalid; those shows are
+    written back by ``save_analysis_caches``, from the refreshed cache, so
+    only shows still in the library with their current episode count reach
+    the database. Any database error falls back to the JSON files for this
+    refresh.
     """
     local_duration = load_duration_cache()
     local_streamdetails = load_streamdetails_cache()
@@ -194,15 +202,22 @@ def load_analysis_caches(db: Optional[SharedDatabase]) -> AnalysisCaches:
     try:
         duration, bad_d, _ = _checked(
             db.get_cache_rows('duration_cache'), valid_duration_row)
+        local_d, _, _ = _checked(
+            {k: v for k, v in local_duration.get('shows', {}).items()
+             if not _is_id(k) or int(k) not in duration},
+            valid_duration_row)
+        missing_d = set(local_d) - bad_d
+        duration.update(local_d)
 
         # Stream-details payloads are large. A show whose shared row has the
         # same episode count as this box's own entry was analysed from the
         # same library, so the local payload is used and the shared one is
         # not read; only shows this box lacks or counts differently are.
         local_sd_shows = local_streamdetails.get('shows', {})
+        db_counts = db.get_cache_counts('streamdetails_cache')
         reused: Dict[int, Dict[str, Any]] = {}
         to_read = []
-        for show_id, count in db.get_cache_counts('streamdetails_cache').items():
+        for show_id, count in db_counts.items():
             entry = local_sd_shows.get(str(show_id))
             if (isinstance(entry, dict) and entry.get('episodes')
                     and entry.get('episode_count') == count):
@@ -213,30 +228,18 @@ def load_analysis_caches(db: Optional[SharedDatabase]) -> AnalysisCaches:
             db.get_cache_rows('streamdetails_cache', show_ids=to_read)
             if to_read else {},
             valid_streamdetails_row, _episode_count)
+        streamdetails.update(reused)
+        local_s, _, _ = _checked(
+            {k: v for k, v in local_sd_shows.items()
+             if not _is_id(k) or int(k) not in streamdetails},
+            valid_streamdetails_row, _episode_count)
+        missing_s = set(local_s) - set(db_counts)
+        streamdetails.update(local_s)
+
         if bad_d or bad_s or bad_eps:
             log.warning("Invalid shared cache rows dropped",
-                        event="cache.rows_invalid", duration_rows=bad_d,
-                        streamdetails_rows=bad_s, episodes=bad_eps)
-        in_database = set(streamdetails) | set(reused) | set(to_read)
-        streamdetails.update(reused)
-
-        seed_d, _, _ = _checked(
-            {k: v for k, v in local_duration.get('shows', {}).items()
-             if not _is_id(k) or int(k) not in duration},
-            valid_duration_row)
-        seed_s, _, _ = _checked(
-            {k: v for k, v in local_sd_shows.items()
-             if not _is_id(k) or int(k) not in in_database},
-            valid_streamdetails_row, _episode_count)
-        if seed_d:
-            db.write_cache_rows('duration_cache', seed_d, only_missing=True)
-        if seed_s:
-            db.write_cache_rows('streamdetails_cache', seed_s, only_missing=True)
-        if seed_d or seed_s:
-            log.info("Shared caches seeded from local caches", event="cache.seed",
-                     duration=len(seed_d), streamdetails=len(seed_s))
-        duration.update(seed_d)
-        streamdetails.update(seed_s)
+                        event="cache.rows_invalid", duration_rows=len(bad_d),
+                        streamdetails_rows=len(bad_s), episodes=bad_eps)
     except Exception as e:
         log.warning("Shared caches unavailable, using local caches",
                     event="cache.shared_load_error", error=str(e))
@@ -245,7 +248,9 @@ def load_analysis_caches(db: Optional[SharedDatabase]) -> AnalysisCaches:
     return AnalysisCaches(
         _as_cache(DURATION_CACHE_VERSION, duration),
         _as_cache(STREAMDETAILS_CACHE_VERSION, streamdetails),
-        local_duration, local_streamdetails, True)
+        local_duration, local_streamdetails, True,
+        missing={'duration_cache': missing_d, 'streamdetails_cache': missing_s},
+        invalid={'duration_cache': bad_d, 'streamdetails_cache': bad_s})
 
 
 def save_analysis_caches(
@@ -259,10 +264,12 @@ def save_analysis_caches(
     """
     Save the caches after a bulk refresh. Never raises.
 
-    Only the shows recomputed in this refresh go to the database, and
-    nothing is pruned there: removing rows of shows that left the library
-    belongs to the shared database's orphan cleanup. The JSON mirror is
-    rewritten when something changed or when it no longer matches.
+    Written to the database, from the refreshed (pruned) cache: shows
+    recomputed in this refresh and shows whose database row was invalid
+    (upsert), and shows the database lacked (seeding; a row another box
+    wrote meanwhile wins). Nothing is pruned there: removing rows of shows
+    that left the library belongs to the shared database. The JSON mirror
+    is rewritten when something changed or when it no longer matches.
     """
     if not loaded.shared or db is None:
         if duration_changed:
@@ -271,20 +278,32 @@ def save_analysis_caches(
             save_streamdetails_cache(streamdetails)
         return
 
+    seeded: Dict[str, int] = {}
     for table, data, changed in (
             ('duration_cache', duration, duration_changed),
             ('streamdetails_cache', streamdetails, streamdetails_changed)):
         shows = data.get('shows', {})
-        rows = {k: shows[str(k)] for k in changed if str(k) in shows}
-        if not rows:
-            continue
-        try:
-            db.write_cache_rows(table, rows)
-            log.debug("Shared cache updated", event="cache.shared_save",
-                      table=table, shows=len(rows))
-        except Exception as e:
-            log.warning("Shared cache write failed", event="cache.shared_save_error",
-                        table=table, shows=len(rows), error=str(e))
+        upsert_ids = set(changed) | loaded.invalid.get(table, set())
+        seed_ids = loaded.missing.get(table, set()) - upsert_ids
+        for ids, only_missing in ((upsert_ids, False), (seed_ids, True)):
+            rows = {k: shows[str(k)] for k in ids if str(k) in shows}
+            if not rows:
+                continue
+            try:
+                db.write_cache_rows(table, rows, only_missing=only_missing)
+                if only_missing:
+                    seeded[table] = len(rows)
+                else:
+                    log.debug("Shared cache updated", event="cache.shared_save",
+                              table=table, shows=len(rows))
+            except Exception as e:
+                log.warning("Shared cache write failed",
+                            event="cache.shared_save_error",
+                            table=table, shows=len(rows), error=str(e))
+    if seeded:
+        log.info("Shared caches seeded from local caches", event="cache.seed",
+                 duration=seeded.get('duration_cache', 0),
+                 streamdetails=seeded.get('streamdetails_cache', 0))
 
     if duration_changed or duration.get('shows') != loaded.local_duration.get('shows'):
         save_duration_cache(duration)

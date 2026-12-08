@@ -397,3 +397,37 @@ class TestBulkRefreshCaches:
         # half-collected batch must not be written.
         flush.assert_not_called()
         assert smart_playlists.is_batch_mode() is False
+
+
+class TestSharedCachePrune:
+    """Cache rows of shows no longer in the library are removed at validation."""
+
+    def _daemon(self, mocker, make_daemon, result):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+        mocker.patch("resources.lib.service.daemon.json_query", return_value=result)
+        storage = mocker.MagicMock()
+        return d, storage
+
+    def test_rows_outside_the_whole_library_are_pruned(self, mocker, make_daemon):
+        d, storage = self._daemon(mocker, make_daemon,
+                                  {"tvshows": [{"tvshowid": 4}, {"tvshowid": 9}]})
+        d._prune_shared_cache_rows(storage)
+        storage.db.delete_cache_rows_not_in.assert_called_once_with({4, 9})
+
+    def test_failed_library_query_prunes_nothing(self, mocker, make_daemon):
+        d, storage = self._daemon(mocker, make_daemon, {})
+        d._prune_shared_cache_rows(storage)
+        storage.db.delete_cache_rows_not_in.assert_not_called()
+
+    def test_rebuilt_show_with_reused_id_is_reanalysed(self, mocker, make_daemon):
+        from resources.lib.data.cache_store import AnalysisCaches
+        sd = {"version": 1, "shows": {str(SHOW): {
+            "episode_count": 2, "episodes": {"901": {"duration": 1500}}}}}
+        dur = {"version": 1, "shows": {str(SHOW): {
+            "title": "Show", "median_seconds": 1500, "episode_count": 2,
+            "calculated_at": "x"}}}
+        run = TestBulkRefreshCaches()
+        d, _storage, _load, save = run._run(
+            mocker, make_daemon, caches=AnalysisCaches(dur, sd, dur, sd, True))
+        d.refresh_show_episodes(showids=[SHOW], bulk=True)
+        assert save.call_args.kwargs["streamdetails_changed"] == {SHOW}

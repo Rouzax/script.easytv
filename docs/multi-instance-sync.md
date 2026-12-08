@@ -59,7 +59,7 @@ EasyTV measures each show's episode lengths and stream details (resolution, audi
 
 - Only shows whose episode count changed are measured again, as without sync.
 - Each device also keeps its own copy in its EasyTV data folder. It is used when the database cannot be reached, so an outage does not mean measuring everything again.
-- A device that already measured shows adds any the shared copy is missing when it starts.
+- A device that already measured shows adds any the shared copy is missing at its next full refresh (when Kodi starts or after a library scan). Only shows still in its library are added.
 
 ### Auto-Detection
 
@@ -167,7 +167,7 @@ This process is logged at INFO level. Check the log if you want to verify it wor
 
 ### Orphan Cleanup
 
-On each startup, EasyTV compares stored shows against the current library. Shows that no longer exist in Kodi's library are automatically removed from the sync database.
+On each startup, EasyTV compares stored shows against the current library. Shows that no longer exist in Kodi's library are automatically removed from the sync database, along with their shared episode analysis.
 
 ### Connection Recovery
 
@@ -190,7 +190,7 @@ You can clear all shared sync data if you need a fresh start:
 2. Click **Clear sync data...**
 3. Confirm the action
 
-This deletes all show tracking data and the shared episode analysis from the shared database, and resets the revision counter. The next service restart will repopulate the data; the shared episode analysis is filled again from each device's own copy, so nothing has to be measured again.
+This deletes all show tracking data and the shared episode analysis from the shared database, and resets the revision counter. The next service restart will repopulate the data. Each device refills the shared episode analysis from its own copy at its next full refresh, so nothing has to be measured again.
 
 ### When to Clear Sync Data
 

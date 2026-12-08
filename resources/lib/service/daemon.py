@@ -126,6 +126,7 @@ from resources.lib.data.duration_cache import (
 )
 from resources.lib.data.queries import (
     build_all_episodes_no_streamdetails_query,
+    build_all_show_ids_query,
     build_episode_prompt_info_query,
     build_show_episodes_query,
     build_show_episodes_with_streamdetails_query,
@@ -1521,12 +1522,16 @@ class ServiceDaemon:
 
         # Determine which shows need recalculation/requery
         shows_needing_calc = get_shows_needing_calculation(
-            duration_cache, current_episode_counts
+            duration_cache, current_episode_counts, show_titles
         )
 
         sd_cache = loaded.streamdetails
+        episode_ids: Dict[int, Set[int]] = {
+            show_id: {ep['episodeid'] for ep in eps if 'episodeid' in ep}
+            for show_id, eps in episodes_by_show.items()
+        }
         shows_needing_sd = get_shows_needing_streamdetails(
-            sd_cache, current_episode_counts
+            sd_cache, current_episode_counts, episode_ids
         )
         shows_to_query = shows_needing_calc | shows_needing_sd
 
@@ -2289,6 +2294,7 @@ class ServiceDaemon:
         else:
             # Database has existing data - validate IDs against current library
             self._validate_storage_ids(storage)
+            self._prune_shared_cache_rows(storage)
 
         # Seed the change-detection watermark so the first post-startup sync
         # only consumes rows written after now (local state is current after
@@ -2399,6 +2405,26 @@ class ServiceDaemon:
                 event="storage.migration_skipped"
             )
     
+    def _prune_shared_cache_rows(self, storage: SharedDatabaseStorage) -> None:
+        """
+        Remove shared analysis rows of shows that are no longer in the library.
+
+        Uses every show id in the library, not only shows with unwatched
+        episodes: a fully watched show keeps its rows. Tracking-based orphan
+        cleanup cannot do this, because a finished show has no tracking row.
+        A failed or empty library query removes nothing.
+        """
+        result = json_query(build_all_show_ids_query(), True)
+        library_ids = {show['tvshowid'] for show in result.get('tvshows', [])
+                       if 'tvshowid' in show}
+        if not library_ids:
+            return
+        try:
+            storage.db.delete_cache_rows_not_in(library_ids)
+        except Exception as e:
+            self._log.warning("Could not remove analysis rows of removed shows",
+                              event="storage.cache_prune_error", error=str(e))
+
     def _validate_storage_ids(self, storage: SharedDatabaseStorage) -> None:
         """
         Validate stored show IDs against current Kodi library.
