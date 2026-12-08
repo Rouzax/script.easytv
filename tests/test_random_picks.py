@@ -27,7 +27,7 @@ class _FakeWindow:
 @pytest.fixture
 def picks_path(tmp_path: Path, monkeypatch) -> Path:
     path = tmp_path / "random_picks.json"
-    monkeypatch.setattr(random_picks, "get_picks_file_path", lambda: str(path))
+    monkeypatch.setattr(random_picks, "get_picks_file_path", lambda *_: str(path))
     return path
 
 
@@ -71,7 +71,7 @@ def test_write_leaves_no_temp_file(picks_path):
 
 def test_save_failure_returns_false(tmp_path, monkeypatch):
     monkeypatch.setattr(random_picks, "get_picks_file_path",
-                        lambda: str(tmp_path / "missing-dir" / "random_picks.json"))
+                        lambda *_: str(tmp_path / "missing-dir" / "random_picks.json"))
     assert save_random_picks({1: 2}) is False
 
 
@@ -135,3 +135,13 @@ def test_recorder_does_not_retry_a_failed_save_until_picks_change(
     fake_window["EasyTV.5.EpisodeID"] = "112"
     rec.record([5])
     assert save.call_count == 2
+
+
+def test_clone_path_is_in_the_clone_addon_data(tmp_path, monkeypatch):
+    monkeypatch.setattr(random_picks.xbmcvfs, "translatePath",
+                        lambda p: str(tmp_path) + "/" + p.replace("special://profile/", ""))
+    monkeypatch.setattr(random_picks.xbmcvfs, "exists", lambda p: True)
+    path = random_picks.get_picks_file_path("script.easytv.clone1")
+    assert path.endswith("addon_data/script.easytv.clone1/random_picks.json")
+    assert random_picks.get_picks_file_path("script.easytv").endswith(
+        "addon_data/script.easytv/random_picks.json")

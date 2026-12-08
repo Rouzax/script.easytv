@@ -7,13 +7,16 @@ copy in addon_data so the next start finds the same pick instead of making a
 new one.
 
 File:
-    Location: special://profile/addon_data/script.easytv/random_picks.json
+    Location: special://profile/addon_data/<addon id>/random_picks.json
+
+    The main add-on's file is written by the background service; a clone,
+    which has no service, keeps its own picks in its own addon_data
+    (see clone_picks.py).
 
     Format:
         {"version": 1, "picks": {"123": 4567}}
 
-    The background service is the only writer. A missing or unreadable file
-    means "no picks yet".
+    A missing or unreadable file means "no picks yet".
 
 Logging:
     Logger: 'data' (via get_logger)
@@ -45,20 +48,18 @@ log = get_logger('data')
 
 WINDOW = xbmcgui.Window(KODI_HOME_WINDOW_ID)
 
-_picks_file_path: Optional[str] = None
+_picks_file_paths: Dict[str, str] = {}
 
 
-def get_picks_file_path() -> str:
-    """Filesystem path of random_picks.json, creating addon_data if needed."""
-    global _picks_file_path
-    if _picks_file_path is None:
-        data_dir = xbmcvfs.translatePath(
-            f"special://profile/addon_data/{DEFAULT_ADDON_ID}/"
-        )
+def get_picks_file_path(addon_id: str = DEFAULT_ADDON_ID) -> str:
+    """Filesystem path of an add-on's random_picks.json, creating addon_data if needed."""
+    path = _picks_file_paths.get(addon_id)
+    if path is None:
+        data_dir = xbmcvfs.translatePath(f"special://profile/addon_data/{addon_id}/")
         if not xbmcvfs.exists(data_dir):
             xbmcvfs.mkdirs(data_dir)
-        _picks_file_path = os.path.join(data_dir, RANDOM_PICKS_FILENAME)
-    return _picks_file_path
+        path = _picks_file_paths[addon_id] = os.path.join(data_dir, RANDOM_PICKS_FILENAME)
+    return path
 
 
 def _as_id(value: object) -> Optional[int]:
@@ -75,9 +76,9 @@ def _as_id(value: object) -> Optional[int]:
     return None
 
 
-def load_random_picks() -> Dict[int, int]:
+def load_random_picks(addon_id: str = DEFAULT_ADDON_ID) -> Dict[int, int]:
     """The saved picks as {show_id: episode_id}; {} when there are none."""
-    path = get_picks_file_path()
+    path = get_picks_file_path(addon_id)
     if not os.path.exists(path):
         return {}
     try:
@@ -98,9 +99,9 @@ def load_random_picks() -> Dict[int, int]:
     return picks
 
 
-def save_random_picks(picks: Dict[int, int]) -> bool:
+def save_random_picks(picks: Dict[int, int], addon_id: str = DEFAULT_ADDON_ID) -> bool:
     """Write the picks atomically. Returns False on failure; never raises."""
-    path = get_picks_file_path()
+    path = get_picks_file_path(addon_id)
     tmp_path = f"{path}.tmp"
     try:
         payload = json.dumps({
