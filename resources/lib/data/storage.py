@@ -776,6 +776,16 @@ class SharedDatabaseStorage(StorageBackend):
             final_rev = self._db.batch_final_rev
             if final_rev is not None:
                 WINDOW.setProperty(PROP_SYNC_REV, str(final_rev))
+        # Reached only when the batch completed: a failed batch rolled its
+        # writes back while the window properties already show them, so the
+        # next open must re-read. When nothing needed writing, the rows this
+        # batch read are current as of current_rev; without a recorded
+        # revision the first EasyTV open after a start treats every show as
+        # stale and re-reads all of them before Browse Mode appears. An
+        # existing revision is left alone: a partial refresh must not hide
+        # another instance's writes to shows it did not read.
+        if final_rev is None and not WINDOW.getProperty(PROP_SYNC_REV):
+            WINDOW.setProperty(PROP_SYNC_REV, str(current_rev))
     
     def _update_window_properties(self, show_id: int, data: Dict[str, Any]) -> None:
         """

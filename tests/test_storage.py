@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from resources.lib.constants import PROP_SYNC_REV
 from resources.lib.data.storage import (
     SharedDatabaseStorage,
     SyncResult,
@@ -954,3 +955,54 @@ class TestGetCurrentPicks:
         storage = SharedDatabaseStorage(db)
         with storage.batch_write([5]):
             assert storage.get_current_picks([5]) == {5: 111}
+
+
+class TestBatchWriteRecordsRevision:
+    """The startup refresh must leave a sync revision even with no writes.
+
+    Without one, the first EasyTV open treats every show as stale and
+    re-reads all of them before Browse Mode appears.
+    """
+
+    def _storage(self, local_rev: str):
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = ({5: {}}, 7)
+        db.batch_final_rev = None
+        window = MagicMock()
+        window.getProperty.side_effect = (
+            lambda key: local_rev if key == PROP_SYNC_REV else "")
+        return SharedDatabaseStorage(db), db, window
+
+    def test_no_writes_and_no_revision_records_the_read_revision(self):
+        storage, _, window = self._storage("")
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                pass
+        window.setProperty.assert_any_call(PROP_SYNC_REV, "7")
+
+    def test_no_writes_keeps_an_existing_revision(self):
+        storage, _, window = self._storage("5")
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                pass
+        assert not [c for c in window.setProperty.call_args_list
+                    if c.args and c.args[0] == PROP_SYNC_REV]
+
+    def test_writes_record_the_final_revision(self):
+        storage, db, window = self._storage("5")
+        db.batch_final_rev = 8
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with storage.batch_write([5]):
+                pass
+        window.setProperty.assert_any_call(PROP_SYNC_REV, "8")
+
+    def test_failed_batch_records_no_revision(self):
+        # A failed batch rolls its writes back while the window properties
+        # already show them; the first open must still re-read.
+        storage, _, window = self._storage("")
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with pytest.raises(RuntimeError):
+                with storage.batch_write([5]):
+                    raise RuntimeError("write failed")
+        assert not [c for c in window.setProperty.call_args_list
+                    if c.args and c.args[0] == PROP_SYNC_REV]
