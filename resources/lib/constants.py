@@ -508,6 +508,20 @@ DURATION_CACHE_VERSION = 1
 RANDOM_PICKS_FILENAME = "random_picks.json"
 RANDOM_PICKS_VERSION = 1
 
+# =============================================================================
+# Settings sync
+# =============================================================================
+# Local state of settings sync (box id, joined groups, received revisions),
+# written only by the background service
+SYNC_STATE_FILENAME = "sync_state.json"
+# JSON list of the setting ids settings sync is applying right now, so the
+# settings-changed handler treats them as received, not as user edits
+PROP_SYNC_APPLYING = "EasyTV.SyncApplying"
+# Background check of the synced settings: every 600 ticks of 100 ms (60 s)
+SETTINGS_SYNC_INTERVAL_TICKS = 600
+# Put-off applies retried this often before a WARNING is logged
+SETTINGS_DEFERRED_WARN_AFTER = 5
+
 # Prefix of the per-show window properties (EasyTV.<show_id>.<name>)
 PROPERTY_PREFIX = "EasyTV"
 

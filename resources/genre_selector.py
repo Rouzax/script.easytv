@@ -31,7 +31,7 @@ from resources.lib.data.show_filters import (
 )
 from resources.lib.ui.dialogs import show_multi_select
 from resources.lib.ui.wizard import _parse_genre_list
-from resources.lib.utils import get_logger, lang
+from resources.lib.utils import fresh_addon, get_logger, lang
 
 log = get_logger('selector')
 
@@ -67,6 +67,7 @@ def Main() -> None:
         return  # cancelled
 
     selected = [genres[i] for i in result]
+    addon = fresh_addon()
     addon.setSetting(setting_id, json.dumps(selected) if selected else 'none')
     addon.setSetting(display_id, ", ".join(selected) if selected else '-')
     log.info("Genre preset saved", event="selector.genres_save",

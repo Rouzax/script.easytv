@@ -1,6 +1,8 @@
 """Tests for daemon shared database sync mechanisms."""
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from resources.lib.constants import (
     PROP_FORCE_SYNC,
     PROP_SYNC_PENDING_SHOWS,
@@ -688,3 +690,264 @@ class TestConsumeSkipsNoOpShows:
             daemon._check_shared_db_sync()
 
         mock_sp.assert_called_once_with(500, quiet=True)
+
+
+# ── Settings sync wiring ───────────────────────────────────────────────
+
+class TestSettingsSyncWiring:
+    """SharedSettings inside the service: startup order, checks, saves."""
+
+    def _daemon(self):
+        d = _make_daemon()
+        d._shared_settings = MagicMock()
+        d._shared_settings.check.return_value = []
+        d._settings_sync_ticks = 0
+        return d
+
+    def test_startup_reconciles_before_library_scan(self, tmp_path):
+        from resources.lib.service import daemon as dmod
+        d = _make_daemon()
+        d._shared_settings = None
+        order = []
+        component = MagicMock()
+        component.start.side_effect = lambda: order.append('start') or True
+        with patch.object(dmod, 'PlaybackMonitor'), patch.object(dmod, 'LibraryMonitor'), \
+                patch.object(dmod, 'EpisodeTracker'), \
+                patch.object(dmod, 'get_bool_setting', return_value=True), \
+                patch.object(dmod.ServiceDaemon, '_create_shared_settings',
+                             return_value=component), \
+                patch.object(dmod.ServiceDaemon, 'load_initial_settings',
+                             side_effect=lambda: order.append('reload')), \
+                patch.object(dmod.ServiceDaemon, '_initial_library_scan',
+                             side_effect=lambda: order.append('scan')), \
+                patch.object(dmod.ServiceDaemon, '_initialize_storage'):
+            d.initialize()
+        assert order == ['start', 'reload', 'scan']
+
+    def test_sync_off_creates_no_state_file_and_no_component(self, tmp_path):
+        from resources.lib.service import daemon as dmod
+        d = _make_daemon()
+        d._shared_settings = None
+        with patch.object(dmod, 'get_bool_setting', return_value=False), \
+                patch.object(dmod.ServiceDaemon, '_create_shared_settings') as create:
+            d._start_settings_sync()
+        create.assert_not_called()
+        assert d._shared_settings is None
+        d._settings_sync_ticks = 0
+        d._check_settings_sync(force=True)  # nothing to run, nothing raised
+
+    def test_random_picks_writable_follows_reconciled(self):
+        d = self._daemon()
+        d._shared_settings.reconciled = False
+        assert d._random_picks_writable() is False
+        d._shared_settings.reconciled = True
+        assert d._random_picks_writable() is True
+        d._shared_settings = None
+        assert d._random_picks_writable() is True
+
+    def test_first_receive_clears_unreconciled(self):
+        d = self._daemon()
+        d._shared_settings.reconciled = False
+
+        def check():
+            d._shared_settings.reconciled = True
+            return []
+        d._shared_settings.check.side_effect = check
+        d._check_settings_sync(force=True)
+        assert d._random_picks_writable() is True
+
+    def test_settings_check_runs_every_600_ticks_and_on_force(self):
+        from resources.lib.constants import SETTINGS_SYNC_INTERVAL_TICKS
+        d = self._daemon()
+        for _ in range(SETTINGS_SYNC_INTERVAL_TICKS - 1):
+            d._check_settings_sync()
+        d._shared_settings.check.assert_not_called()
+        d._check_settings_sync()
+        assert d._shared_settings.check.call_count == 1
+        d._check_settings_sync(force=True)
+        assert d._shared_settings.check.call_count == 2
+
+    def test_force_sync_also_checks_settings(self):
+        d = self._daemon()
+        d._window.getProperty.side_effect = lambda k: '1' if k == PROP_FORCE_SYNC else ''
+        with patch.object(type(d), '_check_shared_db_sync'):
+            d._process_force_sync()
+        d._shared_settings.check.assert_called_once()
+
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_received_random_order_add_adopts_shared_row(self, mock_load):
+        d = self._daemon()
+        d._shared_settings.check.return_value = ['random_order_shows']
+        new = MagicMock(received_random_changes=[7], include_positioned_specials=False)
+        d._settings.include_positioned_specials = False
+        mock_load.return_value = new
+        with patch.object(type(d), '_adopt_shared_rows') as adopt, \
+                patch.object(type(d), '_reshuffle_random_order_shows') as reshuffle:
+            d._check_settings_sync(force=True)
+        assert mock_load.call_args.kwargs['received_keys'] == {'random_order_shows'}
+        adopt.assert_called_once_with([7])
+        reshuffle.assert_not_called()
+
+    @patch('resources.lib.service.daemon.get_storage')
+    def test_adopt_shared_rows_never_writes_tracking(self, mock_get_storage):
+        d = self._daemon()
+        storage = MagicMock(spec=SharedDatabaseStorage)
+        storage.last_refreshed_show_ids = {7}
+        mock_get_storage.return_value = storage
+        with patch.object(type(d), '_update_smartplaylist') as playlist:
+            d._adopt_shared_rows([7])
+        storage.get_ondeck_bulk.assert_called_once_with([7], refresh_display=True)
+        storage.set_ondeck.assert_not_called()
+        playlist.assert_called_once_with(7, quiet=True)
+
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_received_positioned_specials_runs_bulk_refresh_once(self, mock_load):
+        d = self._daemon()
+        d._all_shows_list = [1, 2]
+        d._settings.include_positioned_specials = False
+        d._shared_settings.check.return_value = ['include_positioned_specials']
+        mock_load.return_value = MagicMock(received_random_changes=[],
+                                           include_positioned_specials=True)
+        with patch.object(type(d), 'refresh_show_episodes') as refresh:
+            d._check_settings_sync(force=True)
+        refresh.assert_called_once_with(showids=[1, 2], bulk=True)
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_user_save_calls_on_local_change_after_handlers(self, mock_load, _sync):
+        d = self._daemon()
+        order = []
+        mock_load.side_effect = lambda **kw: order.append(('load', kw.get('received_keys'))) \
+            or MagicMock(include_positioned_specials=False, maintainsmartplaylist=False)
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._shared_settings.on_local_change.side_effect = lambda: order.append('send')
+        d._window.getProperty.return_value = ''
+        d._on_settings_changed()
+        assert order == [('load', None), 'send']
+
+    @pytest.mark.parametrize('key,refreshed', [('random_order_shows', True),
+                                               ('include_positioned_specials', False)])
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_received_list_refreshes_its_count_in_the_settings_screen(
+            self, mock_load, key, refreshed):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        d._settings.include_positioned_specials = False
+        mock_load.return_value = MagicMock(received_random_changes=[],
+                                           include_positioned_specials=False)
+        with patch.object(dmod, 'init_display_settings') as init_display:
+            d._apply_received_settings({key})
+        assert init_display.called is refreshed
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_values_merged_in_on_send_are_handled_as_received(self, mock_load, _sync):
+        d = self._daemon()
+        loads = []
+        mock_load.side_effect = lambda **kw: loads.append(kw.get('received_keys')) \
+            or MagicMock(include_positioned_specials=False, maintainsmartplaylist=False,
+                         received_random_changes=[7])
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.return_value = ''
+        d._shared_settings.on_local_change.return_value = ['random_order_shows']
+        with patch.object(type(d), '_adopt_shared_rows') as adopt:
+            d._on_settings_changed()
+        assert loads == [None, {'random_order_shows'}]
+        adopt.assert_called_once_with([7])
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_marker_means_received_not_sent(self, mock_load, _sync):
+        d = self._daemon()
+        mock_load.return_value = MagicMock(include_positioned_specials=False,
+                                           maintainsmartplaylist=False,
+                                           received_random_changes=[])
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.side_effect = lambda k: (
+            '["random_order_shows"]' if k == 'EasyTV.SyncApplying' else '')
+        d._on_settings_changed()
+        assert mock_load.call_args.kwargs['received_keys'] == {'random_order_shows'}
+        d._shared_settings.on_local_change.assert_not_called()
+
+    @patch('resources.lib.service.daemon.reset_storage')
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_sync_turned_on_starts_component_and_joins(self, mock_load, _sync, _reset):
+        d = self._daemon()
+        d._shared_settings = None
+        d._sync_enabled = False
+        component = MagicMock()
+        mock_load.return_value = MagicMock(include_positioned_specials=False,
+                                           maintainsmartplaylist=False,
+                                           received_random_changes=[])
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.return_value = ''
+        with patch.object(type(d), '_create_shared_settings', return_value=component), \
+                patch.object(type(d), '_initialize_storage'):
+            d._on_settings_changed()
+        component.start.assert_called_once()
+        assert d._shared_settings is component
+        assert mock_load.call_args.kwargs['received_keys'] == {
+            'random_order_shows', 'include_positioned_specials'}
+        component.on_local_change.assert_not_called()
+
+    @patch('resources.lib.service.daemon.reset_storage')
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=False)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_sync_turned_off_drops_component_and_hook(self, mock_load, _sync, _reset):
+        from resources.lib.data import settings_sync
+        d = self._daemon()
+        d._sync_enabled = True
+        settings_sync.set_local_write_hook(lambda *a: None)
+        mock_load.return_value = MagicMock(include_positioned_specials=False,
+                                           maintainsmartplaylist=False)
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.return_value = ''
+        d._on_settings_changed()
+        assert d._shared_settings is None
+        assert settings_sync._local_write_hook is None
+
+    def test_settings_sync_that_cannot_be_created_does_not_stop_the_service(self):
+        from resources.lib.service import daemon as dmod
+        d = _make_daemon()
+        d._shared_settings = None
+        with patch.object(dmod, 'get_bool_setting', return_value=True), \
+                patch.object(dmod.ServiceDaemon, '_create_shared_settings',
+                             side_effect=OSError("read-only profile")):
+            d._start_settings_sync()
+        assert d._shared_settings is None
+        d._log.exception.assert_called_once()
+
+
+class TestFreshAddonForSettingWrites:
+    """Kodi gives each Addon object its own copy of the settings, and a
+    write through one saves that whole copy: the service's startup object
+    would put back values written since (by settings sync or the user)."""
+
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_load_initial_settings_reads_and_writes_through_a_fresh_addon(self, mock_load):
+        from resources.lib.service import daemon as dmod
+        d = _make_daemon()
+        fresh = MagicMock()
+        with patch.object(dmod.xbmcaddon, 'Addon', return_value=fresh):
+            d.load_initial_settings()
+        assert mock_load.call_args.kwargs['addon'] is fresh
+
+    @patch('resources.lib.service.daemon.validate_show_selections')
+    def test_scan_cleanup_writes_through_a_fresh_addon(self, mock_validate):
+        from resources.lib.service import daemon as dmod
+        d = _make_daemon()
+        d._monitor = MagicMock()
+        d._monitor.consume_scan_update.return_value = True
+        d._all_shows_list = [1]
+        fresh = MagicMock()
+        with patch.object(dmod.xbmcaddon, 'Addon', return_value=fresh), \
+                patch.object(type(d), '_retrieve_all_show_ids'), \
+                patch.object(type(d), 'refresh_show_episodes'):
+            d._process_library_update()
+        assert mock_validate.call_args.args[1] is fresh

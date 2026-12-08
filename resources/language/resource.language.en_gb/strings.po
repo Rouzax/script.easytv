@@ -1624,3 +1624,8 @@ msgstr ""
 msgctxt "#32816"
 msgid "Minimum available episodes applied without asking."
 msgstr ""
+
+#. Notification: Tracking settings adopted from the shared database (%d = number changed)
+msgctxt "#32817"
+msgid "Settings synced from other devices: %d changed"
+msgstr ""

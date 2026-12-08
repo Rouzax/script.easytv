@@ -23,19 +23,22 @@ Logging:
         - settings.id_shift (INFO): Show ID changed, migrated to new ID via title match
         - settings.validation_complete (INFO): Settings validation summary
         - settings.orphan_cleanup (INFO): Orphaned show IDs removed from settings
+        - settings.random_received (DEBUG): Random-order list applied from another
+          box; the changed shows take the shared next episode
 """
 from __future__ import annotations
 
 import ast
 import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
 import xbmcaddon
 import xbmcgui
 
 from resources.lib.constants import KODI_HOME_WINDOW_ID
 from resources.lib.data.queries import build_show_details_query, get_all_shows_query
+from resources.lib.data.settings_sync import local_write
 from resources.lib.utils import (
     _parse_show_setting,
     get_addon,
@@ -102,7 +105,7 @@ def _migrate_show_setting(
             orphaned.append(show_id)
     
     # Save migrated format
-    addon.setSetting(setting_name, str(migrated))
+    local_write(addon, setting_name, str(migrated))
     
     logger.info(
         "Migrated show setting to new format",
@@ -123,7 +126,7 @@ def _validate_and_migrate_shows(
     title_to_id: Dict[str, int],
     current_show_ids: set,
     logger: StructuredLogger
-) -> Tuple[Dict[str, str], int, int, int]:
+) -> Tuple[Dict[str, str], int, int, int, Dict[str, str]]:
     """
     Validate stored shows against current library, detecting and fixing ID shifts.
     
@@ -142,9 +145,12 @@ def _validate_and_migrate_shows(
         logger: Logger instance
     
     Returns:
-        Tuple of (validated_dict, orphaned_count, migrated_count, unchanged_count)
+        Tuple of (validated_dict, orphaned_count, migrated_count,
+        unchanged_count, id_moves); id_moves maps each moved show's old id
+        to its new one.
     """
     valid_dict = {}
+    id_moves: Dict[str, str] = {}
     orphaned_count = 0
     migrated_count = 0
     unchanged_count = 0
@@ -172,6 +178,7 @@ def _validate_and_migrate_shows(
                     new_str_id = str(new_id)
                     if new_str_id not in valid_dict:  # Avoid duplicates
                         valid_dict[new_str_id] = stored_title
+                        id_moves[str_id] = new_str_id
                         migrated_count += 1
                         logger.info(
                             "Show ID shifted, migrated to new ID",
@@ -206,6 +213,7 @@ def _validate_and_migrate_shows(
                     elif new_str_id not in valid_dict:  # Avoid duplicates
                         # Different ID - actual shift, migrate
                         valid_dict[new_str_id] = stored_title
+                        id_moves[str_id] = new_str_id
                         migrated_count += 1
                         logger.info(
                             "Show ID shifted, migrated to new ID",
@@ -233,7 +241,7 @@ def _validate_and_migrate_shows(
                     old_id=int_id
                 )
     
-    return valid_dict, orphaned_count, migrated_count, unchanged_count
+    return valid_dict, orphaned_count, migrated_count, unchanged_count, id_moves
 
 
 def validate_show_selections(
@@ -279,7 +287,7 @@ def validate_show_selections(
     # Validate random_order_shows
     show_dict, needs_migration = _parse_show_setting(addon.getSetting('random_order_shows'))
     if show_dict:
-        valid_dict, orphaned, migrated, unchanged = _validate_and_migrate_shows(
+        valid_dict, orphaned, migrated, unchanged, id_moves = _validate_and_migrate_shows(
             'random_order_shows', show_dict, id_to_title, title_to_id,
             current_show_ids, log
         )
@@ -287,7 +295,7 @@ def validate_show_selections(
         
         # Save if anything changed
         if orphaned > 0 or migrated > 0 or needs_migration:
-            addon.setSetting('random_order_shows', str(valid_dict))
+            local_write(addon, 'random_order_shows', str(valid_dict), id_moves)
             settings_changed = True
             
             if orphaned > 0:
@@ -318,7 +326,7 @@ def validate_show_selections(
     # Validate selection (usersel)
     show_dict, needs_migration = _parse_show_setting(addon.getSetting('selection'))
     if show_dict:
-        valid_dict, orphaned, migrated, unchanged = _validate_and_migrate_shows(
+        valid_dict, orphaned, migrated, unchanged, _ = _validate_and_migrate_shows(
             'selection', show_dict, id_to_title, title_to_id,
             current_show_ids, log
         )
@@ -414,6 +422,9 @@ class ServiceSettings:
     
     # Random order shows (list of show IDs)
     random_order_shows: List[int] = field(default_factory=list)
+    # Shows added to or removed from random order by a received value
+    # (settings sync): their episode comes from the shared rows.
+    received_random_changes: List[int] = field(default_factory=list)
     
     # Manual show selection (list of show IDs for usersel filter)
     selection: List[int] = field(default_factory=list)
@@ -495,6 +506,7 @@ def load_settings(
     on_remove_show: Optional[RemoveShowCallback] = None,
     on_update_smartplaylist: Optional[UpdatePlaylistCallback] = None,
     shows_with_next_episodes: Optional[List[int]] = None,
+    received_keys: Optional[Set[str]] = None,
 ) -> ServiceSettings:
     """
     Load all settings from the addon configuration.
@@ -513,6 +525,11 @@ def load_settings(
         on_remove_show: Callback to remove a show from tracking.
         on_update_smartplaylist: Callback to update smart playlists.
         shows_with_next_episodes: Current list of tracked shows.
+        received_keys: Settings just applied from another box (settings
+            sync). For random_order_shows, nothing is picked or written:
+            the box that saved the change did that, and its shows are
+            returned in ``received_random_changes`` to be read from the
+            shared rows.
     
     Returns:
         ServiceSettings containing all loaded settings.
@@ -626,8 +643,20 @@ def load_settings(
     # when multiple onSettingsChanged events fire in quick succession
     window.setProperty("EasyTV.random_order_shows", str(settings.random_order_shows))
     
+    received_random = 'random_order_shows' in (received_keys or ())
+
     # Handle changes to random_order_shows
-    if old_random_order_shows != settings.random_order_shows and not firstrun:
+    if old_random_order_shows != settings.random_order_shows and not firstrun and received_random:
+        for show_id in settings.random_order_shows:
+            if show_id not in old_random_order_shows:
+                if on_add_random_show:
+                    on_add_random_show(show_id)
+                settings.received_random_changes.append(show_id)
+        settings.received_random_changes.extend(
+            sid for sid in old_random_order_shows if sid not in settings.random_order_shows)
+        log.debug("Random order shows received", event="settings.random_received",
+                  changed=settings.received_random_changes)
+    elif old_random_order_shows != settings.random_order_shows and not firstrun:
         # Process newly added random order shows
         for show_id in settings.random_order_shows:
             if show_id not in old_random_order_shows:

@@ -139,6 +139,8 @@ Opens a selection dialog. Shows marked here will:
 - Pick any random unwatched episode instead of the "next" one
 - Work differently in "Both" episode selection mode
 
+With multi-instance sync on, this list is shared: a change on one device reaches the others within about a minute. See [Shared Settings](multi-instance-sync.md#shared-settings).
+
 See [Random-Order Shows](random-order-shows.md) for full details.
 
 ### Episode Options
@@ -183,7 +185,7 @@ When either setting is **Only**, the entire list becomes premieres-only. The oth
 
 **Positioned specials:** Some shows have specials that TVDB marks as belonging between specific episodes (e.g., a special that should be watched between S10E55 and S10E56). When enabled, these specials appear at their designated position in the watch order. Specials without TVDB positioning data remain excluded.
 
-> **Multi-instance sync users:** Configure this setting identically on all devices. Different values will cause devices to disagree on the next episode. See [Multi-Instance Sync](multi-instance-sync.md#consistent-settings).
+> **Multi-instance sync users:** This setting is shared. Change it on one device and the others follow within about a minute. See [Shared Settings](multi-instance-sync.md#shared-settings).
 
 ---
 

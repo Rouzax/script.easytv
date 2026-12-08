@@ -232,7 +232,15 @@ If you're using [multi-instance sync](multi-instance-sync.md), these are the mos
 1. Confirm multi-instance sync is enabled on **all** devices
 2. Verify all devices connect to the **same** database server and database name
 3. Check logs on each device. Look for `Using shared database storage`.
-4. Ensure random-order shows and positioned specials settings match across devices
+4. Random-order shows and positioned specials are shared between devices. A device that is playing, or has a settings screen open, takes another device's change only once playback ends or the screen closes.
+
+#### My Random-Order List Changed by Itself
+
+**Symptoms:** Shows appeared in or disappeared from your random-order list, or "Include positioned specials" switched, without you changing them on this device. You may also have seen a notification "Settings synced from other devices".
+
+**Cause:** With multi-instance sync on, these two settings are kept the same on every device. Someone changed them on another device, or this device joined the shared settings and took the values the other devices already had.
+
+**Solution:** Change the setting on any device; the others follow within about a minute. To keep a device's own choices when you first turn sync on, turn sync on on that device first. See [Shared Settings](multi-instance-sync.md#shared-settings).
 
 #### pymysql Missing
 
@@ -405,6 +413,9 @@ A: For "Unwatched only" selection, the show has no candidates. For "Both," watch
 
 **Q: Can I have different random-order settings in clones?**
 A: Yes! Each clone has its own random-order show list.
+
+**Q: With multi-instance sync, can each device have its own random-order list?**
+A: No. With sync on, the list is shared so every device agrees on the next episode. Clones keep their own lists.
 
 ---
 

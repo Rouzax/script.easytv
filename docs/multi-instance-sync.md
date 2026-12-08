@@ -128,26 +128,41 @@ When you first enable sync:
 
 ---
 
-## Consistent Settings
+## Shared Settings
 
-For your "next episode" to be the same on all devices, certain settings must match across all Kodi instances:
+Two settings decide which episode is "next" for a show. With sync on, EasyTV keeps them the same on every device, so you change them on one device and the others follow:
 
-### Settings That Must Match
+| Setting | Why it has to match |
+|---------|---------------------|
+| **[Random-order shows](random-order-shows.md)** | These shows get a random episode instead of the next one in order. Two devices with different lists would keep overwriting each other's next episode. |
+| **Include positioned specials** | Changes the episode order. A device that includes these specials and one that leaves them out disagree on what comes next. |
 
-| Setting | Why It Matters |
-|---------|---------------|
-| **[Random-order shows](random-order-shows.md)** | These shows pick a random episode instead of the next sequential one. Different selections = different "next" episodes. |
-| **Include positioned specials** | Affects episode ordering. One device including specials and another excluding them will disagree on what's "next". |
+Every other EasyTV setting stays on its own device, so each device can have its own view style, launch behaviour, playlist settings, notifications and logging. [Clones](clones.md) keep their own settings too.
 
-### Settings That Don't Need to Match
+### What Happens When You Change One
 
-These settings are purely local and can differ between devices:
+Change the setting on any device and save it as usual. Then:
 
-- View style, sort order, show limits
-- Launch behavior (Browse vs Random vs Ask)
-- Playlist content, length, and filters
-- Notification and prompt settings
-- Debug logging
+- **Devices that are on** pick up the change within about a minute.
+- **A device that was off** picks it up when Kodi starts, before EasyTV works out the next episodes.
+- **A device that is playing a video, or has a settings screen open,** waits. A settings screen here means any add-on's settings dialog, or an add-on's information screen (the one you reach through **Add-ons → My add-ons**). Those screens keep their own copy of the settings, and saving it would undo the change. Once playback ends or the screen closes, the change arrives within about a minute.
+- **EasyTV windows already open** keep the old value; the next time you open EasyTV it uses the new one.
+
+When another device adds a show to random order, the other devices show the episode that device picked, so every device has the same next episode for it.
+
+If two devices change the random-order list at about the same time, both changes are kept: a show added on one device and a show added on the other both end up in the list.
+
+A change made while the database can't be reached is sent once it is back, even if Kodi was restarted in between. The same goes for a change made while sync was turned off on this device: it is sent when you turn sync back on. In both cases, if another device changed the same setting in the meantime, that device's change wins and yours is dropped. The log records this as `settings_sync.pending_lost`.
+
+### Turning Sync On for Another Device
+
+The first time a device connects to the shared database, it takes the values the other devices already share, replacing its own. If that changes anything, a notification says how many settings changed. If no device has shared them yet, this device's values become the shared ones.
+
+So set these two settings up on the device whose choices you want to keep, and turn sync on there first.
+
+### If the Database Is Down When Kodi Starts
+
+A device that can't reach the shared database at start can't know whether its settings are current. Until it reaches the database, the random-order picks it works out when Kodi starts or after a library scan stay on this device and are not written to the shared database, so they cannot overwrite the next episode another device stored. Its random-order shows may show a different episode from the other devices until then. Once the database answers, the device catches up within about a minute.
 
 ---
 
@@ -190,7 +205,9 @@ You can clear all shared sync data if you need a fresh start:
 2. Click **Clear sync data...**
 3. Confirm the action
 
-This deletes all show tracking data and the shared episode analysis from the shared database, and resets the revision counter. The next service restart will repopulate the data. Each device refills the shared episode analysis from its own copy at its next full refresh, so nothing has to be measured again.
+This deletes all show tracking data, the shared episode analysis and the shared settings from the shared database, and resets the revision counter. The next service restart will repopulate the data. Each device refills the shared episode analysis from its own copy at its next full refresh, so nothing has to be measured again.
+
+Your random-order list and positioned-specials choice are not lost: each device still has them in its own settings. Within about a minute every device joins again, and the first one to do so shares its values. If your devices had different values before you cleared, that first device's values become the ones every device uses.
 
 ### When to Clear Sync Data
 
@@ -207,8 +224,8 @@ This deletes all show tracking data and the shared episode analysis from the sha
 
 | Limitation | Details |
 |------------|---------|
-| **Clones don't sync** | [Clones](clones.md) use the main addon's background service data locally. They don't participate in multi-instance sync. |
-| **Settings must match** | Random-order shows and positioned specials must be configured identically on all devices for consistent results. |
+| **Clones don't sync** | [Clones](clones.md) use the main addon's background service data locally. They don't participate in multi-instance sync, and their settings are not shared. |
+| **Two settings are shared** | Only random-order shows and positioned specials are kept the same on every device (see [Shared Settings](#shared-settings)). |
 | **Requires shared MySQL/MariaDB** | SQLite (Kodi's default) doesn't support multi-device access. |
 | **pymysql required** | The `script.module.pymysql` addon must be available. It's bundled with EasyTV but must be importable. |
 | **One-way episode tracking** | Sync shares which episode is "next". It doesn't sync Kodi's watch status, which is handled by Kodi's own shared database. |
@@ -255,8 +272,8 @@ One device updates but others don't reflect the change.
 Devices show different next episodes for the same show.
 
 **Check:**
-1. Compare random-order show selections. They must be identical on all devices.
-2. Compare the "Include positioned specials" setting. It must match on all devices.
+1. Compare random-order show selections and the "Include positioned specials" setting. Sync keeps them the same, but a device that is playing or has a settings screen open waits before taking a change (see [What Happens When You Change One](#what-happens-when-you-change-one)).
+2. If one device still differs after a minute with nothing playing and no settings screen open, check its log for `settings_sync.check_error` or `Database unavailable`.
 3. If settings match, try clearing sync data and letting devices repopulate
 
 ---

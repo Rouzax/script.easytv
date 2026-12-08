@@ -344,6 +344,7 @@ Database connection and operations.
 | `shareddb.clear_error` | ERROR | Failed to clear sync data |
 | `shareddb.batch_release_error` | WARNING | A full refresh whose writes all clashed could not end its transaction; another instance writing those shows may wait. Field: `error` |
 | `shareddb.cache_tables_error` | WARNING | The shared episode-analysis tables could not be created; local caches are used. Field: `error` |
+| `shareddb.settings_tables_error` | WARNING | The synced-settings tables could not be created; settings are not synced, tracking and the shared caches keep working. Field: `error` |
 | `shareddb.cache_cleanup_error` | WARNING | Shared analysis rows of removed or moved shows could not be deleted; the library check at the next start removes them. Fields: `count`, `error` |
 | `shareddb.write_conflict` | DEBUG | A full refresh left a show's row alone because another instance wrote it since the refresh read it. Field: `show_id` |
 
@@ -503,6 +504,44 @@ Font-substitution workaround for the Estuary-only skin font bug ([kodi#28534](ht
 
 ---
 
+### settings_sync Events (Logger: 'settings')
+
+Settings kept the same on every box (random-order shows, positioned specials). This box's sync state lives in `addon_data/script.easytv/sync_state.json`.
+
+| Event | Level | Description |
+|-------|-------|-------------|
+| `settings_sync.start` | INFO | Startup reconcile finished before the first library scan. Fields: `applied` (settings changed), `rev` |
+| `settings_sync.start_failed` | WARNING | The shared settings could not be read at start; local values are used, and random-order picks from startup refreshes and library scans are not written to the shared database until the first successful check. Field: `error` |
+| `settings_sync.create_error` | ERROR | Settings sync could not be set up (logger `'daemon'`); the service runs without it. Stack trace included |
+| `settings_sync.join` | INFO | This box joined the shared settings. Fields: `group`, `changed` (old and new value per setting the join changed, or none) |
+| `settings_sync.receive` | INFO | Settings another box saved were applied here. Fields: `keys`, `rev` |
+| `settings_sync.send` | INFO | A user edit was sent to the other boxes. Fields: `key`, `rev` |
+| `settings_sync.send_failed` | WARNING | An edit could not be sent and is kept to send later. Fields: `key`, `error` |
+| `settings_sync.unsent_found` | INFO | A setting changed while the database was down at start, or while sync was off, was found and will be sent. Field: `key` |
+| `settings_sync.pending_lost` | INFO | An unsent edit was dropped: another box changed the same setting first (fields `key`, `seen_rev`), or the sync data was cleared (field `reason=epoch`) |
+| `settings_sync.value_rejected` | WARNING | A value in the shared database failed validation and was not applied; logged once per setting and revision. Fields: `key`, `rev`, `length` |
+| `settings_sync.apply_deferred` | DEBUG | An apply was put off because a video is playing or a settings screen (any add-on's settings dialog or information screen) is open. Fields: `key`, `rev` |
+| `settings_sync.apply_retry` | DEBUG / WARNING | A written value did not read back as stored and will be retried; WARNING from the fifth try. Fields: `key`, `tries` |
+| `settings_sync.id_move` | INFO / DEBUG | Show id changes after a library rebuild written to the shared list (INFO, fields `key`, `moves`, `rev`), or not written (DEBUG, fields `key`, `error`) |
+| `settings_sync.epoch_changed` | INFO | The shared sync data was cleared; this box joins again |
+| `settings_sync.box_conflict` | WARNING | Another box already uses this box's id (a copied system image); a new id was made. Fields: `old_box_id`, `box_id` |
+| `settings_sync.check_error` | WARNING | A background check, or recording one of EasyTV's own setting rewrites, failed; logged once until it works again. Fields: `error`, sometimes `key` |
+| `settings_sync.check_recovered` | INFO | Background checks work again |
+
+### sync_state Events (Logger: 'settings')
+
+| Event | Level | Description |
+|-------|-------|-------------|
+| `sync_state.load_error` | WARNING | `sync_state.json` could not be read; this box joins again and takes the shared values. Field: `error` |
+| `sync_state.save_error` | WARNING | `sync_state.json` could not be written. Field: `error` |
+| `sync_state.box_regenerated` | WARNING | This box's id was replaced because its name or network address changed (a copied system image or new hardware). Field: `box_id` (the new id; the name and network address are not logged) |
+
+### settings Events for Synced Settings (Logger: 'daemon')
+
+| Event | Level | Description |
+|-------|-------|-------------|
+| `settings.random_received` | DEBUG | A random-order list from another box was applied; the shows it added or removed take the next episode that box stored. Field: `changed` |
+
 ## Random-Order Pick Events
 
 Each random-order show keeps its current pick until that episode is watched or leaves the show's pool. Adding a show to random order picks one for it at once. The service keeps a copy of the picks in `addon_data/script.easytv/random_picks.json`, so a Kodi restart finds the same picks.
@@ -519,7 +558,7 @@ Each random-order show keeps its current pick until that episode is watched or l
 
 | Event | Level | Description |
 |-------|-------|-------------|
-| `random_pick.refresh` | DEBUG | One refresh's random-order picks: `kept` (pick still unwatched), `repicked` (watched, gone, or none yet), `read_failed` (the shared rows could not be read, so local picks were kept and none were written through) |
+| `random_pick.refresh` | DEBUG | One refresh's random-order picks: `kept` (pick still unwatched), `repicked` (watched, gone, or none yet), `read_failed` (the shared rows could not be read, so local picks were kept), `written_through` (false when the picks stayed on this box: the read failed, or settings sync has not read the shared values since start) |
 
 ---
 

@@ -13,6 +13,7 @@ def _make_shared_db(table_prefix="etv_"):
     db._conn = mock_conn
     db._table_prefix = table_prefix
     db._cache_tables_ready = False
+    db._settings_tables_ready = False
     # _get_connection returns _conn after ping/reconnect; we shortcut it
     db._get_connection = MagicMock(return_value=mock_conn)
 
@@ -1069,3 +1070,146 @@ class TestCacheRowsOutsideTheLibrary:
         db._cache_tables_ready = True
         db.delete_cache_rows_not_in(set())
         cursor.execute.assert_not_called()
+
+
+def _settings_db():
+    db, conn, cursor = _recording_db()
+    db._settings_tables_ready = True
+    return db, conn, cursor
+
+
+def _events(conn, cursor):
+    """SQL statements and commits/rollbacks in the order they happened."""
+    order = []
+    cursor.execute.side_effect = lambda sql, *a, **k: order.append(" ".join(str(sql).split()))
+    conn.commit.side_effect = lambda: order.append("COMMIT")
+    conn.rollback.side_effect = lambda: order.append("ROLLBACK")
+    return order
+
+
+class TestSettingsTables:
+    """Shared settings rows with an ordered revision (sync step 4)."""
+
+    def test_creates_settings_tables_and_meta_rows(self):
+        db, conn, cursor = _recording_db()
+        db._create_settings_tables()
+        sql = " ".join(_sql(cursor))
+        assert "CREATE TABLE IF NOT EXISTS etv_shared_settings" in sql
+        assert "CREATE TABLE IF NOT EXISTS etv_sync_boxes" in sql
+        assert "INSERT IGNORE INTO etv_sync_metadata" in sql
+        assert "'settings_rev', 0" in sql
+        assert "'epoch'" in sql
+        assert db._settings_tables_ready is True
+
+    def test_settings_table_failure_leaves_tracking_alone(self, caplog):
+        db, conn, cursor = _recording_db()
+
+        def execute(sql, *_a, **_k):
+            if "shared_settings" in sql:
+                raise _DbError(1142, "denied")
+        cursor.execute.side_effect = execute
+        with patch("resources.lib.data.shared_db.log") as log:
+            db._create_settings_tables()
+        assert db._settings_tables_ready is False
+        assert log.warning.call_args.kwargs["event"] == "shareddb.settings_tables_error"
+
+    def test_ensure_settings_tables_retries_a_failed_creation_quietly(self):
+        db, conn, cursor = _recording_db()
+        db._schema_initialized = True
+        fail = [True]
+
+        def execute(sql, *_a, **_k):
+            if fail[0] and "shared_settings" in sql:
+                raise _DbError(1205, "lock wait timeout")
+        cursor.execute.side_effect = execute
+        with patch("resources.lib.data.shared_db.log") as log:
+            db._create_settings_tables()
+            assert db.ensure_settings_tables() is False
+            assert log.warning.call_count == 1  # the retry is not logged as a warning
+            fail[0] = False
+            assert db.ensure_settings_tables() is True
+        assert db._settings_tables_ready is True
+
+    def test_ensure_settings_tables_before_connect_does_nothing(self):
+        db, conn, cursor = _recording_db()
+        db._schema_initialized = False
+        assert db.ensure_settings_tables() is False
+        cursor.execute.assert_not_called()
+
+    def test_write_setting_bumps_rev_then_writes_row_in_one_transaction(self):
+        db, conn, cursor = _settings_db()
+        order = _events(conn, cursor)
+        cursor.fetchone.return_value = (7,)
+        cursor.rowcount = 1
+        rev = db.write_setting("script.easytv", "random_order_shows", "{}", "box-a")
+        assert rev == 8
+        body = order[order.index("COMMIT") + 1:]  # after the write connection's opening commit
+        assert "settings_rev" in body[0] and "FOR UPDATE" in body[0]
+        assert body[1].startswith("UPDATE etv_sync_metadata")
+        assert body[2].startswith("INSERT INTO etv_shared_settings")
+        assert "ON DUPLICATE KEY UPDATE" in body[2]
+        assert body[3:] == ["COMMIT"]
+
+    def test_conditional_write_that_lost_returns_none(self):
+        db, conn, cursor = _settings_db()
+        order = _events(conn, cursor)
+        cursor.fetchone.return_value = (9,)
+        cursor.rowcount = 0
+        rev = db.write_setting("script.easytv", "random_order_shows", "{}", "box-a",
+                               if_rev_at_most=5)
+        assert rev is None
+        upsert = [s for s in order if s.startswith("INSERT INTO etv_shared_settings")][0]
+        assert "IF(rev <= %s" in upsert
+        assert order[-1] == "ROLLBACK"
+
+    def test_seed_setting_returns_the_stored_row(self):
+        db, conn, cursor = _settings_db()
+        order = _events(conn, cursor)
+        cursor.fetchone.side_effect = [(3,), ("stored", 2)]
+        cursor.rowcount = 0
+        value, rev = db.seed_setting("script.easytv", "include_positioned_specials",
+                                     "true", "box-a")
+        assert (value, rev) == ("stored", 2)
+        assert any(s.startswith("INSERT IGNORE INTO etv_shared_settings") for s in order)
+        assert order[-1].startswith("SELECT value, rev FROM etv_shared_settings")
+
+    def test_clear_all_data_new_epoch_keeps_settings_rev(self):
+        db, conn, cursor = _settings_db()
+        db.clear_all_data()
+        sql = _sql(cursor)
+        assert "DELETE FROM etv_shared_settings" in sql
+        assert "DELETE FROM etv_sync_boxes" in sql
+        assert any("'epoch'" in s for s in sql)
+        assert not any("settings_rev" in s for s in sql)
+
+    def test_reads_commit_first(self):
+        for call in (lambda db: db.get_settings_meta(),
+                     lambda db: db.get_setting_rows("script.easytv", ["a"], 0),
+                     lambda db: db.get_box_fingerprint("box-a")):
+            db, conn, cursor = _settings_db()
+            order = _events(conn, cursor)
+            cursor.fetchall.return_value = []
+            cursor.fetchone.return_value = None
+            call(db)
+            assert order[0] == "COMMIT" and order[1].startswith("SELECT")
+
+    def test_get_setting_rows_filters_by_rev(self):
+        db, conn, cursor = _settings_db()
+        cursor.fetchall.return_value = [("random_order_shows", "{}", 12)]
+        rows = db.get_setting_rows("script.easytv",
+                                   ["random_order_shows", "include_positioned_specials"], 10)
+        assert rows == {"random_order_shows": ("{}", 12)}
+        sql, params = cursor.execute.call_args.args
+        assert "rev > %s" in sql and params[-1] == 10
+
+    def test_get_settings_meta(self):
+        db, conn, cursor = _settings_db()
+        cursor.fetchall.return_value = [("settings_rev", 14, None), ("epoch", 0, "abc")]
+        assert db.get_settings_meta() == (14, "abc")
+
+    def test_touch_box_upserts(self):
+        db, conn, cursor = _settings_db()
+        db.touch_box("box-a", "fp")
+        sql = _sql(cursor)
+        assert sql[0].startswith("INSERT INTO etv_sync_boxes")
+        assert "ON DUPLICATE KEY UPDATE" in sql[0]
