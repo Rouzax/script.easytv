@@ -272,33 +272,6 @@ def find_next_episode(
     return None, None
 
 
-def resolve_ondeck_episode(
-    ondeck_list: List[int],
-    offdeck_list: List[int],
-    is_random: bool,
-) -> Optional[int]:
-    """Pick a show's on-deck episode id from its broadcast pools.
-
-    Mirrors the producer logic in service/daemon.py (the random vs
-    sequential branch around line 1643); keep the two in sync. The consumer
-    has only id lists, so this works on ids rather than episode dicts.
-
-    is_random True: uniform random pick from ondeck + offdeck.
-    is_random False: first ondeck episode, else earliest offdeck (skipped).
-    Returns None when the show has no unplayed episodes.
-    """
-    if is_random:
-        pool = list(ondeck_list) + list(offdeck_list)
-        if not pool:
-            return None
-        return random.choice(pool)
-    if ondeck_list:
-        return ondeck_list[0]
-    if offdeck_list:
-        return offdeck_list[0]
-    return None
-
-
 # =============================================================================
 # Show Fetching and Sorting
 # =============================================================================
