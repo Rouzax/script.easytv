@@ -33,11 +33,10 @@ Logging:
 import os
 from typing import Optional
 
-import xbmcaddon
 import xbmcgui
 
 from resources.lib.ui.dialogs import show_playlist_selection
-from resources.lib.utils import get_logger
+from resources.lib.utils import fresh_addon, get_logger
 
 # Module logger
 log = get_logger('playlists')
@@ -56,8 +55,6 @@ def Main(playlist_type: Optional[str] = None) -> None:
             - 'movies': Movie playlist
     """
     try:
-        addon = xbmcaddon.Addon()
-
         log.debug("Playlist selection opened", playlist_type=playlist_type)
 
         # Show the playlist selection dialog
@@ -68,6 +65,7 @@ def Main(playlist_type: Optional[str] = None) -> None:
         )
 
         if pl != 'empty':
+            addon = fresh_addon()
             # Determine which settings to update based on playlist type
             if playlist_type == 'movies':
                 path_setting = "movie_user_playlist_path"

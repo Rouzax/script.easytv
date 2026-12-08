@@ -47,10 +47,10 @@ import sys
 import xbmc
 import xbmcaddon
 
-from resources.lib.data.shows import generate_sort_key
-
 # Import shared utilities
-from resources.lib.utils import get_logger, json_query, lang
+from resources.lib.data.settings_sync import merge_show_dict
+from resources.lib.data.shows import generate_sort_key
+from resources.lib.utils import fresh_addon, get_logger, json_query, lang
 
 __addon__ = xbmcaddon.Addon('script.easytv')
 __addonid__          = __addon__.getAddonInfo('id')
@@ -73,9 +73,22 @@ log = get_logger('selector')
 show_request         = {"jsonrpc": "2.0","method": "VideoLibrary.GetTVShows","params": {"properties": ["art"]},"id": "1"}
 
 
-def _save_settings(selected_ids, all_shows_data):
+def _stored_show_dict(raw):
+    """The stored list as {id: title}, or None when it is not in that format."""
+    try:
+        parsed = ast.literal_eval(raw)
+    except (ValueError, SyntaxError):
+        return None
+    return {str(k): v for k, v in parsed.items()} if isinstance(parsed, dict) else None
+
+
+def _save_settings(selected_ids, all_shows_data, opened_ids):
     """
     Save the selection directly to addon settings.
+
+    Only the user's own adds and removes (against the list the dialog
+    opened with) are applied to the list stored now, so a show another
+    box added while the dialog was open, received by settings sync, stays.
 
     Saves in new format: {"id": "title"} for ID stability protection.
     When Kodi rebuilds its library, show IDs can change. By storing
@@ -84,6 +97,7 @@ def _save_settings(selected_ids, all_shows_data):
     Args:
         selected_ids: List of selected show IDs.
         all_shows_data: List of (name, id, thumb) tuples for all shows.
+        opened_ids: Show IDs selected when the dialog opened.
     """
     # Build lookup dict from all_shows_data: (name, id, thumb) tuples
     id_to_title = {show_id: name for name, show_id, _ in all_shows_data}
@@ -92,17 +106,24 @@ def _save_settings(selected_ids, all_shows_data):
     selection_dict = {str(show_id): id_to_title.get(show_id, '')
                       for show_id in selected_ids}
 
-    count = len(selected_ids)
+    key = 'random_order_shows' if list_type == 'random_order_shows' else 'selection'
+    addon = fresh_addon(__addonid__)
+    stored = _stored_show_dict(addon.getSetting(key))
+    if stored is not None:
+        selection_dict = merge_show_dict(
+            stored, {str(i): '' for i in opened_ids}, selection_dict)
+
+    count = len(selection_dict)
     display_text = lang(32569) % count if count > 0 else lang(32571)
 
     if list_type == 'random_order_shows':
-        __addon__.setSetting(id="random_order_shows", value=str(selection_dict))
-        __addon__.setSetting(id="random_order_shows_display", value=display_text)
+        addon.setSetting(id="random_order_shows", value=str(selection_dict))
+        addon.setSetting(id="random_order_shows_display", value=display_text)
         log.info("Random order shows saved", event="selector.save",
                  count=count, format="id_title_dict")
     else:
-        __addon__.setSetting(id="selection", value=str(selection_dict))
-        __addon__.setSetting(id="selection_display", value=display_text)
+        addon.setSetting(id="selection", value=str(selection_dict))
+        addon.setSetting(id="selection_display", value=display_text)
         log.info("Selected shows saved", event="selector.save",
                  count=count, format="id_title_dict")
 
@@ -177,7 +198,7 @@ def Main():
         # immediately after doModal() returns, but the dialog's onClick
         # sets _saved=True synchronously before close(), so we're safe.
         if creation.saved:
-            _save_settings(creation.selected_ids, all_variables)
+            _save_settings(creation.selected_ids, all_variables, current_list)
 
         del creation
     except SystemExit:

@@ -356,6 +356,8 @@ def Main(override_addon_id: Optional[str] = None) -> None:
     """
     global addon_id, addon_name, script_path, _notify_title
 
+    from resources.lib.utils import fresh_addon
+
     addon = xbmcaddon.Addon(override_addon_id) if override_addon_id else xbmcaddon.Addon()
     addon_id = addon.getAddonInfo('id')
     addon_name = addon.getAddonInfo('name')
@@ -377,7 +379,7 @@ def Main(override_addon_id: Optional[str] = None) -> None:
     if theme_choice < 0:
         return
     if theme_choice > 0:
-        addon.setSetting('theme', str(theme_choice - 1))
+        fresh_addon(override_addon_id).setSetting('theme', str(theme_choice - 1))
 
     try:
         options = [
@@ -414,4 +416,4 @@ def Main(override_addon_id: Optional[str] = None) -> None:
     finally:
         # Restore original theme
         if theme_choice > 0:
-            addon.setSetting('theme', original_theme)
+            fresh_addon(override_addon_id).setSetting('theme', original_theme)

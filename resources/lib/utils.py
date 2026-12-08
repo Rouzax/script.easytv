@@ -89,6 +89,19 @@ def get_addon(addon_id: Optional[str] = None) -> xbmcaddon.Addon:
     return _addon
 
 
+def fresh_addon(addon_id: Optional[str] = None) -> xbmcaddon.Addon:
+    """
+    A new Addon object, for writing settings.
+
+    Kodi gives every Addon object its own copy of the settings, and a
+    ``setSetting`` through it saves that whole copy. An object made before
+    a dialog opened would put back any value written while it was open,
+    including one settings sync received from another box (which would then
+    be sent to every box). Make the object right before the write.
+    """
+    return xbmcaddon.Addon(addon_id) if addon_id else xbmcaddon.Addon()
+
+
 def get_setting(setting_id: str, addon_id: Optional[str] = None) -> str:
     """
     Get a setting value.
@@ -1188,6 +1201,7 @@ def set_custom_icon(addon_id: Optional[str] = None) -> bool:
     result = xbmcvfs.copy(source, icon_path)
     if result:
         # Track icon choice for smart restore after upgrades
+        addon = fresh_addon(addon_id)
         if idx < len(ICON_PRESETS):
             addon.setSetting('icon_choice', 'built-in:%s' % ICON_PRESETS[idx])
         else:
