@@ -73,7 +73,7 @@ Both approaches work identically. The fallback happens automatically and require
 
 ### Staleness Detection
 
-Each write increments a global revision counter. Before showing data, each instance compares its local revision with the database revision. If they differ, the instance refreshes. This is an O(1) check that adds virtually no overhead.
+Each write increments a global revision counter. Before showing data, each instance compares its local revision with the database revision. If they differ, the instance refreshes, re-reading from Kodi only the shows whose shared data changed since it last read them. This is an O(1) check that adds virtually no overhead.
 
 ---
 
