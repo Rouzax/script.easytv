@@ -365,7 +365,7 @@ point, so it is logged as a `branch` field:
 
 | Branch | Meaning |
 |--------|---------|
-| `skipped_synced` | `SyncedAt == updated_at`, treated as already current, no Kodi call. The startup refresh sets `SyncedAt` for every row it found unchanged |
+| `skipped_synced` | `SyncedAt == updated_at`, treated as already current, no Kodi call. A full refresh (at startup or after a library scan) sets `SyncedAt` for every row it found unchanged |
 | `first_encounter` | No marker yet but props already match the DB on-deck: resume and percentage re-read from Kodi, marker seeded |
 | `display_refresh` | On-deck changed elsewhere, full episode refresh from Kodi |
 | `resume_refresh` | Same episode, row changed, resume and percentage re-read from Kodi |

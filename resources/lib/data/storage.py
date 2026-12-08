@@ -668,6 +668,8 @@ class SharedDatabaseStorage(StorageBackend):
         
         In batch mode, the per-write revision update is skipped — the
         batch_write() context manager updates the revision once on exit.
+        A batch write whose row was unchanged also records the row's
+        updated_at as the show's SyncedAt marker.
         """
         # Atomic: write data + increment rev, returns new revision
         # (In batch mode: returns sentinel rev, real rev set by batch_write)

@@ -1581,23 +1581,6 @@ class ServiceDaemon:
             if timer is not None:
                 timer.mark("show_query")
             
-            # For bulk operations, fetch all episodes in one query
-            # Use the fast query without streamdetails - duration cache handles that separately
-            episodes_by_show: Dict[int, List[Dict[str, Any]]] = {}
-            if bulk and show_lw:
-                showids_set = set(show_lw)
-                all_episodes_result = json_query(build_all_episodes_no_streamdetails_query(), True)
-                
-                # Group episodes by show ID
-                for ep in all_episodes_result.get('episodes', []):
-                    show_id = ep['tvshowid']
-                    if show_id in showids_set:
-                        episodes_by_show.setdefault(show_id, []).append(ep)
-            
-            # Mark end of episode query phase
-            if timer is not None:
-                timer.mark("episode_query")
-            
             # Start batch mode for playlist writes in bulk mode
             # Only if at least one playlist type is enabled
             if bulk and (self._settings.playlist_export_episodes or 
@@ -1615,6 +1598,25 @@ class ServiceDaemon:
             batch_ctx = storage.batch_write(show_lw) if bulk else contextlib.nullcontext()
             
             with batch_ctx:
+                # Kodi's episodes are read after the batch read the shared
+                # rows. Rows the batch finds unchanged are marked current
+                # (SyncedAt), and a peer writes its row only after reading
+                # its new resume point from Kodi: read in this order, a row
+                # can only describe Kodi state this box reads afterwards.
+                # One query for all shows; without streamdetails, which the
+                # duration cache fills separately.
+                episodes_by_show: Dict[int, List[Dict[str, Any]]] = {}
+                if bulk and show_lw:
+                    showids_set = set(show_lw)
+                    all_episodes_result = json_query(
+                        build_all_episodes_no_streamdetails_query(), True)
+                    for ep in all_episodes_result.get('episodes', []):
+                        show_id = ep['tvshowid']
+                        if show_id in showids_set:
+                            episodes_by_show.setdefault(show_id, []).append(ep)
+                if timer is not None:
+                    timer.mark("episode_query")
+
                 # Current pick of each random-order show, read once. A show
                 # keeps it while that episode is unwatched, so a restart or a
                 # library scan on any box does not move it. When the shared

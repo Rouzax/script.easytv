@@ -1059,3 +1059,23 @@ class TestStartupBatchSeedsSyncedAt:
                 storage.set_ondeck(5, self._payload())
             storage.get_ondeck_bulk([5], refresh_display=True)
         query.assert_not_called()
+
+    def test_row_rewritten_after_startup_is_read_again(self):
+        # Another box rewrote the row after this box's startup refresh: same
+        # episode, newer updated_at (a partial watch). The marker no longer
+        # matches, so the resume point is read from Kodi again.
+        storage, db, window, props = self._setup()
+        with patch("resources.lib.data.storage.WINDOW", window), \
+                patch("resources.lib.data.storage.json_query") as query:
+            with storage.batch_write([5]):
+                storage.set_ondeck(5, self._payload())
+            db.get_show_tracking_bulk_with_rev.return_value = (
+                {5: dict(self.ROW, updated_at='2026-12-08 09:00:00')}, 8)
+            storage.get_ondeck_bulk([5], refresh_display=True)
+        query.assert_called_once()
+
+    def test_write_outside_a_batch_records_no_marker(self):
+        storage, _, window, props = self._setup()
+        with patch("resources.lib.data.storage.WINDOW", window):
+            storage.set_ondeck(5, self._payload())
+        assert "EasyTV.5.SyncedAt" not in props

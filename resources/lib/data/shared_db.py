@@ -248,8 +248,8 @@ class SharedDatabase:
         Individual DEBUG logs are suppressed unless the operation is slow
         (≥50ms) or errors.
         
-        When preload is provided, writes are skipped if ondeck_episode_id
-        matches the existing value (no actual change).
+        When preload is provided, a write is skipped when its tracking
+        fields (see tracking_fields) match the preloaded row.
         
         After the context exits, batch_final_rev contains the new global
         revision (or None if no writes occurred).
