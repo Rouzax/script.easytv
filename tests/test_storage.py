@@ -1269,3 +1269,42 @@ def test_shared_window_update_clears_the_signature_after_its_writes():
     with patch("resources.lib.data.storage.WINDOW", W()):
         SharedDatabaseStorage(MagicMock())._update_window_properties(5, dict(_DATA))
     assert ops[-1] == ("clear", _SigWindow.SIG)
+
+
+class TestWindowUpdateWritesOnlyChanges:
+    """Refreshing a show's tracking properties from its row writes only the
+    values that differ, and keeps the write signature when none do."""
+
+    def _current(self, window):
+        for name, value in (("EpisodeID", "101"), ("ondeck_list", "[101]"),
+                            ("CountonDeckEps", "1"), ("offdeck_list", "[]"),
+                            ("CountWatchedEps", "0"), ("CountUnwatchedEps", "1")):
+            window.props[f"EasyTV.5.{name}"] = value
+
+    def test_matching_values_write_nothing_and_keep_the_signature(self):
+        window = _SigWindow()
+        self._current(window)
+        before = dict(window.props)
+        writes = []
+        window.setProperty = lambda k, v: writes.append(k)
+        with patch("resources.lib.data.storage.WINDOW", window):
+            SharedDatabaseStorage(MagicMock())._update_window_properties(5, dict(_DATA))
+        assert writes == []
+        assert window.props == before
+
+    def test_a_changed_value_is_written_and_clears_the_signature(self):
+        window = _SigWindow()
+        self._current(window)
+        with patch("resources.lib.data.storage.WINDOW", window):
+            SharedDatabaseStorage(MagicMock())._update_window_properties(
+                5, dict(_DATA, watched_count=3))
+        assert window.props["EasyTV.5.CountWatchedEps"] == "3"
+        assert _SigWindow.SIG not in window.props
+
+
+def test_window_storage_bulk_read_accepts_update_window():
+    window = _SigWindow()
+    window.props["EasyTV.5.EpisodeID"] = "101"
+    with patch("resources.lib.data.storage.WINDOW", window):
+        data, _ = WindowPropertyStorage().get_ondeck_bulk([5], update_window=False)
+    assert data[5]["ondeck_episode_id"] == 101

@@ -297,13 +297,12 @@ class EpisodeTracker:
         art = ep_details.get('art', {})
         
         show_title = ep_details.get('showtitle', '')
-        values = (
+        values = [
             (PROP_TITLE, ep_details.get('title', '')),
             (PROP_EPISODE, episode),
             (PROP_EPISODE_NO, episode_no),
             (PROP_SEASON, season),
             (PROP_TVSHOW_TITLE, show_title),
-            (PROP_ART_POSTER, art.get('tvshow.poster', '')),
             (PROP_RESUME, resume),
             (PROP_PERCENT_PLAYED, percent_played),
             (PROP_COUNT_WATCHED, str(watched_count)),
@@ -313,11 +312,18 @@ class EpisodeTracker:
             (PROP_ONDECK_LIST, str(ondeck_list)),
             (PROP_OFFDECK_LIST, str(offdeck_list)),
             (PROP_FILE, ep_details.get('file', '')),
-            (PROP_ART_FANART, art.get('tvshow.fanart', '')),
             (PROP_PREMIERED, ep_details.get('firstaired', '')),
             (PROP_PLOT, ep_details.get('plot', '')),
             (PROP_IS_SKIPPED, str(is_skipped).lower()),
-        )
+        ]
+        # The bulk episode query does not fetch artwork. Writing '' for it
+        # would blank the show art Browse cached, so art is written only
+        # when the episode data carries it.
+        if 'art' in ep_details:
+            values += [
+                (PROP_ART_POSTER, art.get('tvshow.poster', '')),
+                (PROP_ART_FANART, art.get('tvshow.fanart', '')),
+            ]
         # 'temp' is staging read back by transition_to_next_episode, which
         # needs every value present, so it is always written in full.
         signature = hashlib.sha1(repr(values).encode('utf-8')).hexdigest()

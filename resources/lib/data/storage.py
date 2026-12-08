@@ -191,7 +191,10 @@ class StorageBackend(ABC):
         ...
     
     @abstractmethod
-    def get_ondeck_bulk(self, show_ids: List[int], refresh_display: bool = False) -> Tuple[Dict[int, Dict[str, Any]], int]:
+    def get_ondeck_bulk(
+        self, show_ids: List[int], refresh_display: bool = False,
+        update_window: bool = True,
+    ) -> Tuple[Dict[int, Dict[str, Any]], int]:
         """
         Get ondeck data for multiple shows.
 
@@ -380,7 +383,10 @@ class WindowPropertyStorage(StorageBackend):
             'show_year': None,  # Not stored in window properties
         }
     
-    def get_ondeck_bulk(self, show_ids: List[int], refresh_display: bool = False) -> Tuple[Dict[int, Dict[str, Any]], int]:
+    def get_ondeck_bulk(
+        self, show_ids: List[int], refresh_display: bool = False,
+        update_window: bool = True,
+    ) -> Tuple[Dict[int, Dict[str, Any]], int]:
         """Get ondeck data for multiple shows."""
         data = {}
         for show_id in show_ids:
@@ -861,36 +867,33 @@ class SharedDatabaseStorage(StorageBackend):
         
         Only updates the core tracking properties, not display properties
         like Title, Plot, etc. which are managed by episode_tracker.
+
+        Writes only the values that differ: Browse and playlist opens call
+        this for every listed show, and each property access waits on Kodi's
+        GUI lock. The episode tracker's write signature is cleared only when
+        something was written, after the writes.
         """
         ondeck_list = data.get('ondeck_list', [])
-        WINDOW.setProperty(
-            _build_property_key(show_id, "EpisodeID"),
-            str(data.get('ondeck_episode_id', ''))
+        values = (
+            ("EpisodeID", str(data.get('ondeck_episode_id', ''))),
+            ("ondeck_list", str(ondeck_list)),
+            # Kept in step with ondeck_list, as the other writers do. This
+            # path rewrites the list from the shared DB row on every sync;
+            # leaving the count behind made the skin render a negative
+            # "skipped" figure.
+            ("CountonDeckEps", str(len(ondeck_list))),
+            ("offdeck_list", str(data.get('offdeck_list', []))),
+            ("CountWatchedEps", str(data.get('watched_count', 0))),
+            ("CountUnwatchedEps", str(data.get('unwatched_count', 0))),
         )
-        WINDOW.setProperty(
-            _build_property_key(show_id, "ondeck_list"),
-            str(ondeck_list)
-        )
-        # Kept in step with ondeck_list, as the other writers do. This path
-        # rewrites the list from the shared DB row on every sync; leaving the
-        # count behind made the skin render a negative "skipped" figure.
-        WINDOW.setProperty(
-            _build_property_key(show_id, "CountonDeckEps"),
-            str(len(ondeck_list))
-        )
-        WINDOW.setProperty(
-            _build_property_key(show_id, "offdeck_list"),
-            str(data.get('offdeck_list', []))
-        )
-        WINDOW.setProperty(
-            _build_property_key(show_id, "CountWatchedEps"),
-            str(data.get('watched_count', 0))
-        )
-        WINDOW.setProperty(
-            _build_property_key(show_id, "CountUnwatchedEps"),
-            str(data.get('unwatched_count', 0))
-        )
-        _invalidate_write_signature(show_id)
+        changed = False
+        for prop_name, value in values:
+            key = _build_property_key(show_id, prop_name)
+            if WINDOW.getProperty(key) != value:
+                WINDOW.setProperty(key, value)
+                changed = True
+        if changed:
+            _invalidate_write_signature(show_id)
     
     def _fetch_and_set_display_properties(
         self, show_id: int, episode_id: int, db_data: Dict[str, Any]

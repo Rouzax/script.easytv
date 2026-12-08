@@ -216,3 +216,32 @@ class TestWriteSignatureOrdering:
                      return_value=True)
         assert tracker.cache_next_episode(101, 5, [101], [], 1, 0, quiet=True,
                                           ep_data=dict(_EP)) is None
+
+
+class TestArtworkOnlyWrittenWhenFetched:
+    """The bulk episode query fetches no artwork. Writing '' for it blanked
+    the poster and fanart Browse had cached, so they are left alone unless
+    the episode data carries an 'art' entry."""
+
+    def _tracker(self, mocker, window):
+        return TestUnchangedShowsAreNotRewritten()._tracker(mocker, window)[0]
+
+    def test_data_without_art_keeps_the_cached_artwork(self, mocker):
+        window = _CountingWindow()
+        window.props["EasyTV.5.Art(tvshow.poster)"] = "poster.jpg"
+        window.props["EasyTV.5.Art(tvshow.fanart)"] = "fanart.jpg"
+        ep = {k: v for k, v in _EP.items() if k != "art"}
+        self._tracker(mocker, window).cache_next_episode(
+            101, 5, [101], [], 1, 0, quiet=True, ep_data=ep)
+        assert window.props["EasyTV.5.Art(tvshow.poster)"] == "poster.jpg"
+        assert window.props["EasyTV.5.Art(tvshow.fanart)"] == "fanart.jpg"
+        assert window.props["EasyTV.5.Title"] == "Pilot"
+
+    def test_data_with_art_writes_it(self, mocker):
+        window = _CountingWindow()
+        window.props["EasyTV.5.Art(tvshow.poster)"] = "old.jpg"
+        ep = dict(_EP, art={"tvshow.poster": "new.jpg", "tvshow.fanart": "f.jpg"})
+        self._tracker(mocker, window).cache_next_episode(
+            101, 5, [101], [], 1, 0, quiet=True, ep_data=ep)
+        assert window.props["EasyTV.5.Art(tvshow.poster)"] == "new.jpg"
+        assert window.props["EasyTV.5.Art(tvshow.fanart)"] == "f.jpg"
