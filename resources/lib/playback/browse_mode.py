@@ -381,6 +381,7 @@ def build_episode_list(
         logger=log,
         clone_mode=config.clone_mode,
         random_order_shows=random_order_shows,
+        addon_id=_browse_addon_id,
     )
     
     # Create player that coordinates with the window

@@ -64,8 +64,8 @@ from resources.lib.constants import (
     THEME_COLORS,
     THEME_NAMES,
 )
+from resources.lib.data.clone_picks import ClonePicks
 from resources.lib.data.queries import build_episode_details_query
-from resources.lib.data.shows import resolve_ondeck_episode
 from resources.lib.data.storage import get_storage
 from resources.lib.utils import format_duration, get_logger, json_query, lang
 
@@ -126,11 +126,11 @@ def pick_surprise_position(episode_ids: List[str]) -> Optional[int]:
 
 def _clone_row_overrides(
     show_id: int,
-    random_order_shows: List[int],
+    clone_picks: ClonePicks,
 ) -> Optional[Dict[str, Any]]:
-    """For a clone: if the locally resolved on-deck episode differs from the
-    cached pick, fetch its metadata and return row override fields. Returns
-    None when the cache is already correct (no query needed)."""
+    """For a clone: if the clone's on-deck pick differs from the main
+    add-on's cached pick, fetch its metadata and return row override fields.
+    Returns None when the cache is already correct (no query needed)."""
     try:
         ondeck = ast.literal_eval(
             WINDOW.getProperty(f"EasyTV.{show_id}.ondeck_list") or "[]"
@@ -141,7 +141,7 @@ def _clone_row_overrides(
     except (ValueError, SyntaxError):
         ondeck, offdeck = [], []
 
-    resolved = resolve_ondeck_episode(ondeck, offdeck, show_id in random_order_shows)
+    resolved = clone_picks.pick(show_id, ondeck, offdeck)
     if resolved is None:
         return None
 
@@ -225,6 +225,7 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
         kwargs.pop('logger', None)
         kwargs.pop('clone_mode', None)
         kwargs.pop('random_order_shows', None)
+        kwargs.pop('addon_id', None)
         return super().__new__(cls, *args, **kwargs)
     
     def __init__(self, *args, **kwargs):
@@ -235,7 +236,13 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
         self._script_path = kwargs.pop('script_path', '')
         self._log = kwargs.pop('logger', None) or _get_log()
         self._clone_mode: bool = kwargs.pop('clone_mode', False)
-        self._random_order_shows: List[int] = kwargs.pop('random_order_shows', [])
+        random_order_shows: List[int] = kwargs.pop('random_order_shows', [])
+        addon_id: str = kwargs.pop('addon_id', '')
+        # A clone keeps its random-order picks in its own addon_data; the
+        # main add-on's picks come from the service's window properties.
+        self._clone_picks: Optional[ClonePicks] = (
+            ClonePicks(addon_id, random_order_shows)
+            if self._clone_mode and addon_id else None)
 
         # Call parent init
         super().__init__(*args, **kwargs)
@@ -322,6 +329,9 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
             self.name_list.addItem(list_item)
             count += 1
 
+        if self._clone_picks is not None:
+            self._clone_picks.save()
+
     def _create_list_item(self, show_id: int, lastplayed: float,
                           now: float) -> xbmcgui.ListItem:
         """
@@ -355,10 +365,10 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
         duration_secs = WINDOW.getProperty(f"{prop_prefix}.Duration")
         ep_runtime = WINDOW.getProperty(f"{prop_prefix}.EpRuntime")
 
-        # For clones: override episode fields if the local random-order pick
-        # diverges from the shared cached pick (no shared prop writes).
-        if self._clone_mode:
-            override = _clone_row_overrides(show_id, self._random_order_shows)
+        # For clones: override episode fields when the clone's pick differs
+        # from the main add-on's cached pick (no shared prop writes).
+        if self._clone_picks is not None:
+            override = _clone_row_overrides(show_id, self._clone_picks)
             if override is not None:
                 episode_id = str(override['episode_id'])
                 eptitle = override['title']
@@ -451,10 +461,10 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
         num_watched = WINDOW.getProperty(f"{prop_prefix}.CountWatchedEps")
         num_ondeck = WINDOW.getProperty(f"{prop_prefix}.CountonDeckEps")
 
-        # For clones: override episode fields if the local random-order pick
-        # diverges from the shared cached pick (no shared prop writes).
-        if self._clone_mode:
-            override = _clone_row_overrides(show_id, self._random_order_shows)
+        # For clones: override episode fields when the clone's pick differs
+        # from the main add-on's cached pick (no shared prop writes).
+        if self._clone_picks is not None:
+            override = _clone_row_overrides(show_id, self._clone_picks)
             if override is not None:
                 episode_id = str(override['episode_id'])
                 eptitle = override['title']
@@ -732,6 +742,8 @@ class BrowseWindow(xbmcgui.WindowXMLDialog):
                 show_id = item.getProperty('ID')
                 if show_id:
                     self._update_list_item(item, int(show_id))
+            if self._clone_picks is not None:
+                self._clone_picks.save()
     
     def _export_selection(self) -> None:
         """Export selected episodes via episode_exporter."""

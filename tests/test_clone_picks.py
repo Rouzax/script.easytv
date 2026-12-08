@@ -72,6 +72,15 @@ def test_sequential_show_uses_first_ondeck(picks_path, window):
     assert not picks_path.exists()
 
 
+def test_sequential_show_falls_back_to_offdeck(picks_path, window):
+    assert ClonePicks(CLONE, random_order_shows=[]).pick(5, [], [13, 14]) == 13
+
+
+def test_nothing_unwatched_gives_none(picks_path, window):
+    assert ClonePicks(CLONE, random_order_shows=[]).pick(5, [], []) is None
+    assert ClonePicks(CLONE, random_order_shows=[5]).pick(5, [], []) is None
+
+
 def test_pick_is_stable_across_instances(picks_path, window, monkeypatch):
     window["EasyTV.random_order_shows"] = "[]"
     window["EasyTV.5.EpisodeID"] = "11"

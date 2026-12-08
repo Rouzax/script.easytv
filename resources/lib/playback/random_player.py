@@ -48,6 +48,7 @@ from resources.lib.constants import (
     PROP_PLAYLIST_CONFIG,
     PROP_PLAYLIST_RUNNING,
 )
+from resources.lib.data.clone_picks import ClonePicks
 from resources.lib.data.queries import (
     build_add_episode_query,
     build_add_movie_query,
@@ -67,7 +68,6 @@ from resources.lib.data.shows import (
     extract_movieids_from_playlist,
     filter_shows_by_duration,
     find_next_episode,
-    resolve_ondeck_episode,
     sync_show_list_from_shared_db,
     validate_duration_settings,
 )
@@ -156,17 +156,16 @@ class RandomPlaylistConfig:
     allowed_show_ids: Optional[Set[int]] = None
 
 
-def _resolve_clone_ondeck(show_id: int, random_order_shows: List[int]) -> Optional[int]:
+def _resolve_clone_ondeck(show_id: int, clone_picks: ClonePicks) -> Optional[int]:
     """Resolve a clone's on-deck episode id from the broadcast pools.
 
     Reads ondeck_list / offdeck_list from the module-global WINDOW (written
-    by the service daemon) and delegates to resolve_ondeck_episode, which
-    applies random vs sequential logic based on whether the show is in
-    random_order_shows.
+    by the service daemon) and asks the clone's picks, which keep a
+    random-order show's pick until it is watched.
 
     Args:
         show_id: The TV show ID.
-        random_order_shows: Show IDs configured for random episode order.
+        clone_picks: The clone's picks for this playlist build.
 
     Returns:
         Episode id, or None if both pools are empty.
@@ -180,7 +179,7 @@ def _resolve_clone_ondeck(show_id: int, random_order_shows: List[int]) -> Option
         )
     except (ValueError, SyntaxError):
         ondeck, offdeck = [], []
-    return resolve_ondeck_episode(ondeck, offdeck, show_id in random_order_shows)
+    return clone_picks.pick(show_id, ondeck, offdeck)
 
 
 def _serialize_playlist_config(config: RandomPlaylistConfig) -> Dict[str, Any]:
@@ -564,7 +563,7 @@ def _process_tv_candidate(
     config: RandomPlaylistConfig,
     logger: StructuredLogger,
     partial_episode_map: Optional[Dict[int, int]] = None,
-    clone_mode: bool = False,
+    clone_picks: Optional[ClonePicks] = None,
     premiere_blocked: Optional[Dict[int, int]] = None,
 ) -> Tuple[Optional[int], bool]:
     """
@@ -580,9 +579,9 @@ def _process_tv_candidate(
         partial_episode_map: Optional map of show_id -> episode_id for shows
             with genuinely in-progress episodes. On first encounter, the
             specific partial episode is served directly.
-        clone_mode: When True, resolves the first-episode pick from the
-            show's ondeck_list / offdeck_list broadcast pools instead of
-            reading the service's pre-cached EpisodeID window property.
+        clone_picks: Set for a clone: the first-episode pick comes from the
+            clone's own picks over the show's ondeck_list / offdeck_list
+            broadcast pools instead of the service's cached EpisodeID.
         premiere_blocked: Shows whose next unwatched episode the premiere
             settings rule out (see _plan_premieres); Both mode serves them
             reruns only.
@@ -698,10 +697,10 @@ def _process_tv_candidate(
 
         # Get episode based on selection mode
         if config.episode_selection == EPISODE_SELECTION_UNWATCHED:
-            if clone_mode:
-                # Clone: resolve from the show's broadcast pools (ondeck/offdeck)
-                # instead of the service's pre-cached EpisodeID.
-                tmp_episode_id = _resolve_clone_ondeck(show_id, random_order_shows)
+            if clone_picks is not None:
+                # Clone: its own pick over the show's broadcast pools
+                # instead of the main add-on's cached EpisodeID.
+                tmp_episode_id = _resolve_clone_ondeck(show_id, clone_picks)
                 if tmp_episode_id is None:
                     if candidate_tag in candidate_list:
                         candidate_list.remove(candidate_tag)
@@ -726,9 +725,9 @@ def _process_tv_candidate(
         else:
             # BOTH mode: randomly choose between on-deck unwatched OR random watched
             # This preserves sequential order for unwatched episodes
-            if clone_mode:
-                # Clone: resolve from broadcast pools instead of EpisodeID cache.
-                clone_ondeck_id = _resolve_clone_ondeck(show_id, random_order_shows)
+            if clone_picks is not None:
+                # Clone: its own pick instead of the EpisodeID cache.
+                clone_ondeck_id = _resolve_clone_ondeck(show_id, clone_picks)
                 has_unwatched = clone_ondeck_id is not None
             else:
                 episode_id_str = WINDOW.getProperty(f"EasyTV.{show_id}.EpisodeID")
@@ -738,7 +737,7 @@ def _process_tv_candidate(
             # Use unwatched_ratio setting (0-100) to determine choice
             if has_unwatched and random.randint(1, 100) <= config.unwatched_ratio:
                 # Use the next sequential/random unwatched episode
-                if clone_mode:
+                if clone_picks is not None:
                     # has_unwatched is True only when clone_ondeck_id is not None
                     assert clone_ondeck_id is not None
                     tmp_episode_id = clone_ondeck_id
@@ -752,7 +751,7 @@ def _process_tv_candidate(
                 if tmp_episode_id is None:
                     # No watched episodes, fall back to unwatched if available
                     if has_unwatched:
-                        if clone_mode:
+                        if clone_picks is not None:
                             assert clone_ondeck_id is not None
                             tmp_episode_id = clone_ondeck_id
                         else:
@@ -1244,11 +1243,13 @@ def build_random_playlist(
         config: RandomPlaylistConfig with all playlist settings (including episode_selection)
         logger: Optional logger instance
         addon_id: Optional addon ID for playlist continuation state
-        clone_mode: When True, first-episode picks are resolved from each
-            show's ondeck_list / offdeck_list broadcast pools instead of
-            the service's pre-cached EpisodeID window property. Has no
-            effect on the lazy-queue path (BOTH mode + multiple_shows),
-            which is handled by the service's playback monitor.
+        clone_mode: When True (with addon_id), first-episode picks come from
+            the clone's own picks over each show's ondeck_list /
+            offdeck_list broadcast pools instead of the service's cached
+            EpisodeID; a random-order pick stays until it is watched and is
+            saved in the clone's addon_data. Has no effect on the lazy-queue
+            path (BOTH mode + multiple_shows), which is handled by the
+            service's playback monitor.
 
     Side Effects:
         - Clears existing video playlist
@@ -1493,6 +1494,9 @@ def build_random_playlist(
             )
             return
         
+        clone_picks = (ClonePicks(addon_id, random_order_shows)
+                       if clone_mode and addon_id else None)
+
         # Budget tracking for mixed mode (movie_target computed above with log)
         show_target = config.length - movie_target
         movies_added = 0
@@ -1525,7 +1529,7 @@ def build_random_playlist(
                     candidate_id, added_ep_dict, candidate_list,
                     random_order_shows, config, log,
                     partial_episode_map=partial_episode_map,
-                    clone_mode=clone_mode,
+                    clone_picks=clone_picks,
                     premiere_blocked=premiere_blocked,
                 )
                 
@@ -1575,7 +1579,9 @@ def build_random_playlist(
             count += 1
         
         outer_timer.mark("playlist_build")
-        
+        if clone_picks is not None:
+            clone_picks.save()
+
         # Notify service that playlist is running
         WINDOW.setProperty(PROP_PLAYLIST_RUNNING, 'true')
         

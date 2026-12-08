@@ -101,10 +101,10 @@ class ClonePicks:
             return offdeck[0] if offdeck else None
         if self._main_random is None:
             self._main_random = _main_random_shows()
-        saved = self._load().get(show_id)
+        self._load()
         chosen = choose_clone_pick(list(ondeck) + list(offdeck),
                                    show_id in self._main_random,
-                                   _main_pick(show_id), saved)
+                                   _main_pick(show_id), self._picks.get(show_id))
         if chosen is not None and chosen != self._picks.get(show_id):
             self._picks[show_id] = chosen
             self._changed = True
