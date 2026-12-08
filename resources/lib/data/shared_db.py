@@ -42,6 +42,8 @@ Logging:
         - shareddb.migration_claimed: Migration lock acquired
         - shareddb.migration_stolen: Stale migration lock stolen
         - shareddb.schema_migrate: Schema migration applied
+        - shareddb.cache_tables_error: Shared cache tables unavailable
+        - shareddb.settings_tables_error: Synced-settings tables unavailable
 """
 from __future__ import annotations
 
@@ -49,10 +51,21 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import socket
 import time
 import xml.etree.ElementTree as ET
-from typing import TYPE_CHECKING, Any, Dict, Generator, List, Optional, Set, Tuple
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Dict,
+    Generator,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    Tuple,
+)
 
 import xbmcgui
 import xbmcvfs
@@ -181,6 +194,7 @@ class SharedDatabase:
         self._batch_conflicts: Set[int] = set()
         self._batch_peer_wrote: bool = False
         self._cache_tables_ready: bool = False
+        self._settings_tables_ready: bool = False
     
     def is_available(self) -> bool:
         """
@@ -756,6 +770,7 @@ class SharedDatabase:
             
             cursor.close()
         self._create_cache_tables()
+        self._create_settings_tables()
     
     def advertise_config(self) -> None:
         """Advertise DB location via window properties for clone access."""
@@ -860,6 +875,241 @@ class SharedDatabase:
     def cache_tables_ready(self) -> bool:
         """True once the shared analysis cache tables exist on this store."""
         return self._cache_tables_ready
+
+    def _create_settings_tables(self) -> None:
+        """
+        Create the synced-settings tables, apart from the tracking schema.
+
+        A failure here only disables settings sync: tracking and the
+        shared caches keep working.
+        """
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS {self._table('shared_settings')} (
+                    addon_id   VARCHAR(100) NOT NULL,
+                    setting_id VARCHAR(100) NOT NULL,
+                    value      MEDIUMTEXT,
+                    rev        BIGINT UNSIGNED NOT NULL,
+                    updated_at TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+                    updated_by CHAR(36),
+                    PRIMARY KEY (addon_id, setting_id),
+                    INDEX idx_rev (rev)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """)
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS {self._table('sync_boxes')} (
+                    box_id      CHAR(36) PRIMARY KEY,
+                    fingerprint VARCHAR(255),
+                    last_seen   TIMESTAMP(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """)
+            cursor.execute(f"""
+                INSERT IGNORE INTO {self._table('sync_metadata')}
+                (key_name, int_value) VALUES ('settings_rev', 0)
+            """)
+            # The epoch changes when the sync data is cleared, which tells
+            # every box to join again instead of trusting its saved state.
+            cursor.execute(f"""
+                INSERT IGNORE INTO {self._table('sync_metadata')}
+                (key_name, str_value) VALUES ('epoch', %s)
+            """, (secrets.token_hex(16),))
+            conn.commit()
+            self._settings_tables_ready = True
+        except Exception as e:
+            self._settings_tables_ready = False
+            log.warning("Shared settings tables unavailable, settings sync off",
+                        event="shareddb.settings_tables_error", error=str(e))
+        finally:
+            cursor.close()
+
+    @property
+    def settings_tables_ready(self) -> bool:
+        """True once the synced-settings tables exist on this store."""
+        return self._settings_tables_ready
+
+    def get_settings_meta(self) -> Tuple[int, str]:
+        """Return ``(settings_rev, epoch)``. Errors propagate."""
+        conn = self._get_connection()
+        conn.commit()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                f"SELECT key_name, int_value, str_value FROM {self._table('sync_metadata')}"
+                " WHERE key_name IN ('settings_rev', 'epoch')")
+            rev, epoch = 0, ''
+            for key, int_value, str_value in cursor.fetchall():
+                if key == 'settings_rev':
+                    rev = int(int_value or 0)
+                else:
+                    epoch = str(str_value or '')
+            return rev, epoch
+        finally:
+            cursor.close()
+
+    def get_setting_rows(
+        self,
+        addon_id: str,
+        setting_ids: Sequence[str],
+        since_rev: int = 0,
+    ) -> Dict[str, Tuple[str, int]]:
+        """
+        Rows of the given settings with a revision above ``since_rev``.
+
+        Values are returned unvalidated: rows are untrusted input, checked
+        by the caller. Errors propagate.
+        """
+        if not setting_ids:
+            return {}
+        conn = self._get_connection()
+        conn.commit()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                f"SELECT setting_id, value, rev FROM {self._table('shared_settings')}"
+                f" WHERE addon_id = %s AND setting_id IN ({','.join(['%s'] * len(setting_ids))})"
+                " AND rev > %s",
+                (addon_id, *setting_ids, int(since_rev)))
+            return {str(sid): (value, int(rev)) for sid, value, rev in cursor.fetchall()}
+        finally:
+            cursor.close()
+
+    def _next_settings_rev(self, cursor: Any) -> int:
+        # The row lock orders concurrent writers: each one gets the next
+        # revision, so a box that read up to N has seen every write <= N.
+        cursor.execute(
+            f"SELECT int_value FROM {self._table('sync_metadata')}"
+            " WHERE key_name = 'settings_rev' FOR UPDATE")
+        row = cursor.fetchone()
+        return int(row[0] if row else 0) + 1
+
+    def _set_settings_rev(self, cursor: Any, rev: int) -> None:
+        cursor.execute(
+            f"UPDATE {self._table('sync_metadata')} SET int_value = %s"
+            " WHERE key_name = 'settings_rev'", (rev,))
+
+    def write_setting(
+        self,
+        addon_id: str,
+        setting_id: str,
+        value: str,
+        box_id: str,
+        if_rev_at_most: Optional[int] = None,
+    ) -> Optional[int]:
+        """
+        Store a setting under the next revision, in one transaction.
+
+        With ``if_rev_at_most`` the row is only replaced while its revision
+        is still at most that value (another box has not written since);
+        otherwise nothing changes and None is returned. Errors propagate.
+
+        Returns:
+            The new revision, or None when the conditional write lost.
+        """
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            rev = self._next_settings_rev(cursor)
+            self._set_settings_rev(cursor, rev)
+            sql = (f"INSERT INTO {self._table('shared_settings')}"
+                   " (addon_id, setting_id, value, rev, updated_by)"
+                   " VALUES (%s, %s, %s, %s, %s) ON DUPLICATE KEY UPDATE ")
+            params: List[Any] = [addon_id, setting_id, value, rev, box_id]
+            if if_rev_at_most is None:
+                sql += ("value = VALUES(value), updated_by = VALUES(updated_by),"
+                        " rev = VALUES(rev)")
+            else:
+                # rev is assigned last: MariaDB evaluates the assignments in
+                # order, so the earlier conditions still see the old rev.
+                sql += ("value = IF(rev <= %s, VALUES(value), value),"
+                        " updated_by = IF(rev <= %s, VALUES(updated_by), updated_by),"
+                        " rev = IF(rev <= %s, VALUES(rev), rev)")
+                params += [int(if_rev_at_most)] * 3
+            cursor.execute(sql, params)
+            if cursor.rowcount == 0:
+                conn.rollback()
+                return None
+            conn.commit()
+            return rev
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def seed_setting(
+        self,
+        addon_id: str,
+        setting_id: str,
+        value: str,
+        box_id: str,
+    ) -> Tuple[str, int]:
+        """
+        Store a setting only when no box has stored it yet; return the row.
+
+        The returned ``(value, rev)`` is what the database holds afterwards:
+        this box's value when the seed landed, another box's otherwise.
+        Errors propagate.
+        """
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            rev = self._next_settings_rev(cursor)
+            cursor.execute(
+                f"INSERT IGNORE INTO {self._table('shared_settings')}"
+                " (addon_id, setting_id, value, rev, updated_by) VALUES (%s, %s, %s, %s, %s)",
+                (addon_id, setting_id, value, rev, box_id))
+            if cursor.rowcount:
+                self._set_settings_rev(cursor, rev)
+                conn.commit()
+            else:
+                conn.rollback()
+            # Both branches ended the transaction, so this read sees the
+            # row another box committed when the seed was ignored.
+            cursor.execute(
+                f"SELECT value, rev FROM {self._table('shared_settings')}"
+                " WHERE addon_id = %s AND setting_id = %s", (addon_id, setting_id))
+            row = cursor.fetchone()
+            if row is None:
+                raise RuntimeError(f"Seeded setting {setting_id} not found")
+            return row[0], int(row[1])
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def get_box_fingerprint(self, box_id: str) -> Optional[str]:
+        """The fingerprint stored for a box id, or None. Errors propagate."""
+        conn = self._get_connection()
+        conn.commit()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                f"SELECT fingerprint FROM {self._table('sync_boxes')} WHERE box_id = %s",
+                (box_id,))
+            row = cursor.fetchone()
+            return row[0] if row else None
+        finally:
+            cursor.close()
+
+    def touch_box(self, box_id: str, fingerprint: str) -> None:
+        """Record this box and when it was last seen. Errors propagate."""
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                f"INSERT INTO {self._table('sync_boxes')} (box_id, fingerprint)"
+                " VALUES (%s, %s) ON DUPLICATE KEY UPDATE"
+                " fingerprint = VALUES(fingerprint), last_seen = CURRENT_TIMESTAMP(3)",
+                (box_id, fingerprint))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
 
     def _cache_table(self, table: str) -> str:
         # Table names go into SQL text, so only the two cache tables pass.
@@ -1837,8 +2087,9 @@ class SharedDatabase:
         Clear all EasyTV sync data from the database.
         
         Used for troubleshooting or when user wants to fully reset.
-        Resets global_rev to 0 and removes all show tracking and the
-        shared analysis caches.
+        Resets global_rev to 0 and removes all show tracking, the shared
+        analysis caches and the synced settings; a new epoch makes every
+        box join again.
         """
         conn = self._write_connection()
         cursor = conn.cursor()
@@ -1848,6 +2099,15 @@ class SharedDatabase:
             if self._cache_tables_ready:
                 for table in _CACHE_COLUMNS:
                     cursor.execute(f"DELETE FROM {self._table(table)}")
+            if self._settings_tables_ready:
+                # settings_rev is kept: boxes compare revisions, and a
+                # revision that went back would hide later writes.
+                cursor.execute(f"DELETE FROM {self._table('shared_settings')}")
+                cursor.execute(f"DELETE FROM {self._table('sync_boxes')}")
+                cursor.execute(f"""
+                    INSERT INTO {self._table('sync_metadata')} (key_name, str_value)
+                    VALUES ('epoch', %s) ON DUPLICATE KEY UPDATE str_value = VALUES(str_value)
+                """, (secrets.token_hex(16),))
             cursor.execute(f"""
                 UPDATE {self._table('sync_metadata')} 
                 SET int_value = 0 

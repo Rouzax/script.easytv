@@ -344,6 +344,7 @@ Database connection and operations.
 | `shareddb.clear_error` | ERROR | Failed to clear sync data |
 | `shareddb.batch_release_error` | WARNING | A full refresh whose writes all clashed could not end its transaction; another instance writing those shows may wait. Field: `error` |
 | `shareddb.cache_tables_error` | WARNING | The shared episode-analysis tables could not be created; local caches are used. Field: `error` |
+| `shareddb.settings_tables_error` | WARNING | The synced-settings tables could not be created; settings are not synced, tracking and the shared caches keep working. Field: `error` |
 | `shareddb.cache_cleanup_error` | WARNING | Shared analysis rows of removed or moved shows could not be deleted; the library check at the next start removes them. Fields: `count`, `error` |
 | `shareddb.write_conflict` | DEBUG | A full refresh left a show's row alone because another instance wrote it since the refresh read it. Field: `show_id` |
 
