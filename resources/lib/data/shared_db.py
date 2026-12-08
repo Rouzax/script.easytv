@@ -170,6 +170,8 @@ class SharedDatabase:
         self._batch_current_rev: int = 0
         self._batch_write_count: int = 0
         self._batch_final_rev: Optional[int] = None
+        self._batch_conflicts: Set[int] = set()
+        self._batch_peer_wrote: bool = False
     
     def is_available(self) -> bool:
         """
@@ -214,6 +216,7 @@ class SharedDatabase:
         return {
             'count': 0,
             'skipped': 0,
+            'conflicts': 0,
             'slow_count': 0,
             'total_ms': 0.0,
             'max_ms': 0.0,
@@ -229,6 +232,28 @@ class SharedDatabase:
         Only valid immediately after a batch_write() context exits.
         """
         return self._batch_final_rev
+
+    @property
+    def batch_conflicts(self) -> Set[int]:
+        """
+        Shows the last batch did not write because another instance had
+        rewritten (or first created) their row since the batch's preload.
+
+        Their rows hold that instance's newer data; the caller re-derives
+        these shows from Kodi instead. Valid after a batch_write() exits.
+        """
+        return set(self._batch_conflicts)
+
+    @property
+    def batch_peer_wrote(self) -> bool:
+        """
+        Whether another instance wrote while the last batch ran.
+
+        The batch's final revision then includes that write, so a caller
+        recording it as "seen" would hide the change. Valid after a
+        batch_write() exits that wrote at least one row.
+        """
+        return self._batch_peer_wrote
     
     @contextlib.contextmanager
     def batch_write(
@@ -249,7 +274,9 @@ class SharedDatabase:
         (≥50ms) or errors.
         
         When preload is provided, a write is skipped when its tracking
-        fields (see tracking_fields) match the preloaded row.
+        fields (see tracking_fields) match the preloaded row, and a row
+        another instance wrote since the preload is not overwritten (see
+        set_show_tracking and batch_conflicts).
         
         After the context exits, batch_final_rev contains the new global
         revision (or None if no writes occurred).
@@ -279,6 +306,8 @@ class SharedDatabase:
         self._batch_current_rev = current_rev
         self._batch_write_count = 0
         self._batch_final_rev = None
+        self._batch_conflicts = set()
+        self._batch_peer_wrote = False
         
         try:
             yield
@@ -328,6 +357,8 @@ class SharedDatabase:
                     row = cursor.fetchone()
                     assert row is not None
                     self._batch_final_rev = row[0]
+                    self._batch_peer_wrote = (
+                        row[0] - self._batch_write_count != self._batch_current_rev)
                 finally:
                     cursor.close()
             except Exception:
@@ -342,14 +373,26 @@ class SharedDatabase:
                     pass
                 raise
         
+        elif self._batch_conflicts:
+            # Nothing to commit, but the clashing statements still hold row
+            # locks on the other instance's rows: a 0-row UPDATE keeps its
+            # lock and a failed INSERT a shared one. End the transaction so
+            # that instance's next write to those shows does not wait.
+            try:
+                self._get_connection().rollback()
+            except Exception as e:
+                log.warning("Could not end clash-only batch",
+                            event="shareddb.batch_release_error", error=str(e))
+
         # Log batch summary
-        if stats['count'] > 0 or stats['skipped'] > 0:
+        if stats['count'] > 0 or stats['skipped'] > 0 or stats['conflicts'] > 0:
             avg_ms = stats['total_ms'] / stats['count'] if stats['count'] > 0 else 0
             log.debug(
                 "Batch write complete",
                 event="shareddb.batch_complete",
                 writes=stats['count'],
                 skipped=stats['skipped'],
+                conflicts=stats['conflicts'],
                 slow_writes=stats['slow_count'],
                 threshold_ms=SLOW_WRITE_THRESHOLD_MS,
                 avg_ms=round(avg_ms, 1),
@@ -1173,7 +1216,11 @@ class SharedDatabase:
         peer would ever learn the resume point moved.
 
         In batch mode (within a batch_write() context):
-        - Executes the UPSERT SQL but defers the revision UPDATE and commit
+        - With a preload, writes only rows nobody changed since it: an
+          existing row while its updated_at is still the preloaded one, a
+          new row only if no other instance created it first. A row that
+          fails this is left alone and listed in batch_conflicts
+        - Defers the revision UPDATE and commit
           to _batch_finalize(), which performs a single commit for all writes
         - Returns _batch_current_rev as a sentinel value
         - Individual DEBUG logs are suppressed unless slow (≥50ms)
@@ -1227,33 +1274,57 @@ class SharedDatabase:
             conn = self._write_connection()
         cursor = conn.cursor()
         
+        # Inside a refresh batch the row was derived from the preload and an
+        # earlier Kodi read. Another instance that marked an episode watched
+        # since then holds newer data, so the batch writes only rows nobody
+        # changed since the preload: an existing row only while its updated_at
+        # is still the preloaded one, a new row only if nobody created it.
+        # Outside a batch the write follows this instance's own playback and
+        # stays an unconditional upsert.
+        batch_preload = self._batch_preload if self._batch_active else None
+        preloaded = (batch_preload or {}).get(show_id) or {}
+        expected_updated_at = preloaded.get('updated_at')
+        conditional = batch_preload is not None and (
+            bool(expected_updated_at) or not preloaded)
+        values = (
+            data.get('show_title', ''),
+            data.get('show_year'),
+            data['ondeck_episode_id'],
+            json.dumps(data.get('ondeck_list', [])),
+            json.dumps(data.get('offdeck_list', [])),
+            data.get('watched_count', 0),
+            data.get('unwatched_count', 0),
+        )
+
         try:
-            # Upsert show data
-            sql = f"""
-                INSERT INTO {self._table('show_tracking')}
-                    (show_id, show_title, show_year, ondeck_episode_id, 
-                     ondeck_list, offdeck_list, watched_count, unwatched_count)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                ON DUPLICATE KEY UPDATE
-                    show_title = VALUES(show_title),
-                    show_year = VALUES(show_year),
-                    ondeck_episode_id = VALUES(ondeck_episode_id),
-                    ondeck_list = VALUES(ondeck_list),
-                    offdeck_list = VALUES(offdeck_list),
-                    watched_count = VALUES(watched_count),
-                    unwatched_count = VALUES(unwatched_count),
-                    updated_at = CURRENT_TIMESTAMP(3)
-            """
-            cursor.execute(sql, (
-                show_id,
-                data.get('show_title', ''),
-                data.get('show_year'),
-                data['ondeck_episode_id'],
-                json.dumps(data.get('ondeck_list', [])),
-                json.dumps(data.get('offdeck_list', [])),
-                data.get('watched_count', 0),
-                data.get('unwatched_count', 0)
-            ))
+            if conditional and expected_updated_at:
+                cursor.execute(f"""
+                    UPDATE {self._table('show_tracking')} SET
+                        show_title = %s, show_year = %s, ondeck_episode_id = %s,
+                        ondeck_list = %s, offdeck_list = %s,
+                        watched_count = %s, unwatched_count = %s,
+                        updated_at = CURRENT_TIMESTAMP(3)
+                    WHERE show_id = %s AND updated_at = %s
+                """, values + (show_id, expected_updated_at))
+                if cursor.rowcount == 0:
+                    return self._batch_conflict(show_id)
+            elif conditional:
+                try:
+                    cursor.execute(f"""
+                        INSERT INTO {self._table('show_tracking')}
+                            (show_id, show_title, show_year, ondeck_episode_id,
+                             ondeck_list, offdeck_list, watched_count,
+                             unwatched_count)
+                        VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    """, (show_id,) + values)
+                except Exception as e:
+                    # 1062: duplicate key. Fails only this statement; the
+                    # batch transaction and its other writes carry on.
+                    if e.args[:1] != (1062,):
+                        raise
+                    return self._batch_conflict(show_id)
+            else:
+                self._upsert_show_tracking(cursor, show_id, values)
             
             # Calculate elapsed time
             elapsed_ms = (time.time() - start_time) * 1000
@@ -1310,6 +1381,33 @@ class SharedDatabase:
         finally:
             cursor.close()
     
+    def _upsert_show_tracking(self, cursor: Any, show_id: int,
+                              values: Tuple[Any, ...]) -> None:
+        """Insert or overwrite one show's row, moving its updated_at."""
+        cursor.execute(f"""
+            INSERT INTO {self._table('show_tracking')}
+                (show_id, show_title, show_year, ondeck_episode_id,
+                 ondeck_list, offdeck_list, watched_count, unwatched_count)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            ON DUPLICATE KEY UPDATE
+                show_title = VALUES(show_title),
+                show_year = VALUES(show_year),
+                ondeck_episode_id = VALUES(ondeck_episode_id),
+                ondeck_list = VALUES(ondeck_list),
+                offdeck_list = VALUES(offdeck_list),
+                watched_count = VALUES(watched_count),
+                unwatched_count = VALUES(unwatched_count),
+                updated_at = CURRENT_TIMESTAMP(3)
+        """, (show_id,) + values)
+
+    def _batch_conflict(self, show_id: int) -> int:
+        """Record a batch write skipped because another instance got there first."""
+        self._batch_conflicts.add(show_id)
+        self._batch_stats['conflicts'] += 1
+        log.debug("Row changed by another instance, not overwritten",
+                  event="shareddb.write_conflict", show_id=show_id)
+        return self._batch_current_rev
+
     def delete_show_tracking(self, show_ids: List[int]) -> int:
         """
         Delete tracking data for specified shows.

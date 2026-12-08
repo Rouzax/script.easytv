@@ -260,3 +260,65 @@ class TestBulkReadOrder:
         d.refresh_show_episodes(showids=[SHOW], bulk=True)
 
         assert order[:2] == ["shared_rows", "kodi_episodes"]
+
+
+class TestBulkConflictsAreRederived:
+    """A show another box wrote during the bulk batch is read again afterwards."""
+
+    def test_conflicting_shows_get_a_single_show_refresh(self, mocker, make_daemon):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+
+        def fake_query(query, *_args):
+            if query.get("method") == "VideoLibrary.GetTVShows":
+                return {"tvshows": [{"tvshowid": SHOW, "year": 0}]}
+            return {"episodes": _eps([101, 102])}
+
+        mocker.patch("resources.lib.service.daemon.json_query", side_effect=fake_query)
+        mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
+                     return_value={SHOW})
+        mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=True)
+        for name in ("load_duration_cache", "load_streamdetails_cache"):
+            mocker.patch(f"resources.lib.service.daemon.{name}", return_value={})
+        for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
+            mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
+        storage = mocker.MagicMock()
+        storage.batch_conflicts.return_value = {SHOW}
+        mocker.patch("resources.lib.service.daemon.get_storage", return_value=storage)
+        original = d.refresh_show_episodes
+        calls = []
+
+        def spy(showids=None, bulk=False):
+            calls.append((showids, bulk))
+            if bulk:
+                return original(showids=showids, bulk=bulk)
+            return None
+
+        mocker.patch.object(d, "refresh_show_episodes", side_effect=spy)
+
+        d.refresh_show_episodes(showids=[SHOW], bulk=True)
+
+        assert calls == [([SHOW], True), ([SHOW], False)]
+
+    def test_single_show_refresh_does_not_reread_conflicts(self, mocker, make_daemon):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+        mocker.patch("resources.lib.service.daemon.json_query",
+                     return_value={"tvshows": [{"tvshowid": SHOW, "year": 0}],
+                                   "episodes": _eps([101, 102])})
+        mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=True)
+        storage = mocker.MagicMock()
+        storage.batch_conflicts.return_value = {SHOW}
+        mocker.patch("resources.lib.service.daemon.get_storage", return_value=storage)
+        original = d.refresh_show_episodes
+        calls = []
+
+        def spy(showids=None, bulk=False):
+            calls.append((showids, bulk))
+            if len(calls) > 3:
+                raise AssertionError("refresh keeps re-reading itself")
+            return original(showids=showids, bulk=bulk)
+
+        mocker.patch.object(d, "refresh_show_episodes", side_effect=spy)
+
+        d.refresh_show_episodes(showids=[SHOW], bulk=False)
+
+        assert calls == [([SHOW], False)]

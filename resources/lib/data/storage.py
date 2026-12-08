@@ -322,6 +322,10 @@ class StorageBackend(ABC):
         """
         yield
 
+    def batch_conflicts(self) -> Set[int]:
+        """Shows the last batch left alone because another instance wrote them."""
+        return set()
+
 
 # =============================================================================
 # WindowPropertyStorage (Single Instance)
@@ -464,6 +468,7 @@ class SharedDatabaseStorage(StorageBackend):
         # The rows read by batch_write's preload, so the refresh running
         # inside the batch can take the current picks without a second query.
         self._batch_preload: Optional[Dict[int, Dict[str, Any]]] = None
+        self._batch_ran: bool = False
         # Shows whose Kodi-backed display properties were actually re-read by
         # the most recent get_ondeck_bulk(refresh_display=True). Reset at the
         # start of every such call. See last_refreshed_show_ids.
@@ -721,6 +726,12 @@ class SharedDatabaseStorage(StorageBackend):
     def mark_refreshed(self, revision: int) -> None:
         """Store the revision that was current when we read the data."""
         WINDOW.setProperty(PROP_SYNC_REV, str(revision))
+
+    def batch_conflicts(self) -> Set[int]:
+        """Shows the last batch left alone because another instance wrote them."""
+        if not self._batch_ran:
+            return set()
+        return set(self._db.batch_conflicts)
     
     def is_available(self) -> bool:
         """Check if database is available."""
@@ -766,6 +777,7 @@ class SharedDatabaseStorage(StorageBackend):
         Args:
             show_ids: List of show IDs that will be written in this batch.
         """
+        self._batch_ran = False
         try:
             preload_data, current_rev = self.get_ondeck_bulk(show_ids)
         except Exception as e:
@@ -779,6 +791,7 @@ class SharedDatabaseStorage(StorageBackend):
         
         self._batch_active = True
         self._batch_preload = preload_data
+        self._batch_ran = True
         try:
             with self._db.batch_write(
                 preload=preload_data, current_rev=current_rev
@@ -789,7 +802,13 @@ class SharedDatabaseStorage(StorageBackend):
             self._batch_preload = None
             final_rev = self._db.batch_final_rev
             if final_rev is not None:
-                WINDOW.setProperty(PROP_SYNC_REV, str(final_rev))
+                # The final revision includes any other instance's write that
+                # landed during the batch, possibly to a show this batch read
+                # as unchanged. Recording it would hide that write; keep the
+                # preload's revision so the next open checks, and the SyncedAt
+                # markers keep that check to the rows that changed.
+                seen = current_rev if self._db.batch_peer_wrote else final_rev
+                WINDOW.setProperty(PROP_SYNC_REV, str(seen))
         # Reached only when the batch completed: a failed batch rolled its
         # writes back while the window properties already show them, so the
         # next open must re-read. When nothing needed writing, the rows this

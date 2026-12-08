@@ -1,5 +1,5 @@
 """Tests for resources/lib/data/storage.py."""
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import pytest
 
@@ -968,6 +968,7 @@ class TestBatchWriteRecordsRevision:
         db = MagicMock()
         db.get_show_tracking_bulk_with_rev.return_value = ({5: {}}, 7)
         db.batch_final_rev = None
+        db.batch_peer_wrote = False
         window = MagicMock()
         window.getProperty.side_effect = (
             lambda key: local_rev if key == PROP_SYNC_REV else "")
@@ -1079,3 +1080,60 @@ class TestStartupBatchSeedsSyncedAt:
         with patch("resources.lib.data.storage.WINDOW", window):
             storage.set_ondeck(5, self._payload())
         assert "EasyTV.5.SyncedAt" not in props
+
+
+class TestBatchConflicts:
+    """The refresh learns which shows another box wrote during its batch."""
+
+    def test_shared_storage_reports_the_database_conflicts(self):
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = ({}, 7)
+        db.batch_final_rev = None
+        db.batch_conflicts = {5, 9}
+        storage = SharedDatabaseStorage(db)
+        with patch("resources.lib.data.storage.WINDOW", MagicMock()):
+            with storage.batch_write([5, 9]):
+                pass
+        assert storage.batch_conflicts() == {5, 9}
+
+    def test_local_storage_has_none(self):
+        assert WindowPropertyStorage().batch_conflicts() == set()
+
+    def test_failed_preload_reports_no_old_conflicts(self):
+        db = MagicMock()
+        db.batch_conflicts = {5}
+        db.get_show_tracking_bulk_with_rev.side_effect = RuntimeError("down")
+        storage = SharedDatabaseStorage(db)
+        with patch("resources.lib.data.storage.WINDOW", MagicMock()):
+            with storage.batch_write([5]):
+                pass
+        assert storage.batch_conflicts() == set()
+
+
+class TestBatchKeepsPeerWritesVisible:
+    """A peer write during the batch must still make the next open re-check."""
+
+    def test_peer_write_keeps_the_preload_revision(self):
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = ({5: {}}, 7)
+        db.batch_final_rev = 10
+        db.batch_peer_wrote = True
+        window = MagicMock()
+        window.getProperty.return_value = ""
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with SharedDatabaseStorage(db).batch_write([5]):
+                pass
+        window.setProperty.assert_any_call(PROP_SYNC_REV, "7")
+        assert call(PROP_SYNC_REV, "10") not in window.setProperty.call_args_list
+
+    def test_no_peer_write_records_the_final_revision(self):
+        db = MagicMock()
+        db.get_show_tracking_bulk_with_rev.return_value = ({5: {}}, 7)
+        db.batch_final_rev = 10
+        db.batch_peer_wrote = False
+        window = MagicMock()
+        window.getProperty.return_value = ""
+        with patch("resources.lib.data.storage.WINDOW", window):
+            with SharedDatabaseStorage(db).batch_write([5]):
+                pass
+        window.setProperty.assert_any_call(PROP_SYNC_REV, "10")
