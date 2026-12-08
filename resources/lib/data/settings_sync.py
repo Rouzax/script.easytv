@@ -147,7 +147,7 @@ def merge_show_dict(
 LocalWriteHook = Callable[[str, str, Dict[str, str]], None]
 
 _local_write_hook: Optional[LocalWriteHook] = None
-_SYNCED_IDS = frozenset(k for keys in GROUPS.values() for k in keys)
+SYNCED_IDS = frozenset(k for keys in GROUPS.values() for k in keys)
 
 
 def set_local_write_hook(hook: Optional[LocalWriteHook]) -> None:
@@ -169,6 +169,6 @@ def local_write(
     service as a settings change, and by then sync must already know the
     new value is this box's own.
     """
-    if _local_write_hook is not None and setting_id in _SYNCED_IDS:
+    if _local_write_hook is not None and setting_id in SYNCED_IDS:
         _local_write_hook(setting_id, value, dict(id_moves or {}))
     addon.setSetting(setting_id, value)

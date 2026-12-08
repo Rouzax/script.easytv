@@ -60,3 +60,59 @@ def test_old_format_migration_goes_through_the_hook(hook_log):
     with patch.object(svc, 'json_query', return_value=_library((7, 'Kept'))):
         svc._migrate_show_setting('random_order_shows', {'7': ''}, _addon(values), MagicMock())
     assert hook_log == [('random_order_shows', "{'7': 'Kept'}", {})]
+
+
+# --- load_settings in received mode ----------------------------------------
+
+def _all_settings(values):
+    """Addon whose unset numeric settings read as '0'."""
+    addon = MagicMock()
+    addon.getSetting.side_effect = lambda sid: values.get(sid, '0')
+    return addon
+
+
+def _load(values, old_ids, received_keys=None):
+    window = MagicMock()
+    props = {"EasyTV.random_order_shows": str(old_ids)}
+    window.getProperty.side_effect = lambda k: props.get(k, '')
+    window.setProperty.side_effect = lambda k, v: props.__setitem__(k, v)
+    calls = MagicMock()
+    with patch.object(svc.xbmcaddon, 'Addon', return_value=_all_settings(values)), \
+            patch.object(svc, 'json_query', return_value={}):
+        settings = svc.load_settings(
+            firstrun=False, window=window, logger=MagicMock(),
+            on_add_random_show=calls.add, on_reshuffle_random_shows=calls.reshuffle,
+            on_store_next_ep=calls.store, on_remove_show=calls.remove,
+            on_update_smartplaylist=calls.playlist, shows_with_next_episodes=[],
+            received_keys=received_keys)
+    return settings, calls
+
+
+def test_user_added_random_show_is_picked():
+    settings, calls = _load({'random_order_shows': "{'5': 'A', '7': 'B'}"}, [5])
+    calls.add.assert_called_once_with(7)
+    calls.reshuffle.assert_called_once_with([7])
+    assert settings.received_random_changes == []
+
+
+def test_received_random_show_add_does_not_pick():
+    settings, calls = _load({'random_order_shows': "{'5': 'A', '7': 'B'}"}, [5],
+                            received_keys={'random_order_shows'})
+    calls.add.assert_called_once_with(7)
+    calls.reshuffle.assert_not_called()
+    assert settings.received_random_changes == [7]
+
+
+def test_received_random_show_removal_writes_nothing():
+    settings, calls = _load({'random_order_shows': "{'7': 'B'}"}, [5, 7],
+                            received_keys={'random_order_shows'})
+    calls.store.assert_not_called()
+    calls.remove.assert_not_called()
+    assert settings.received_random_changes == [5]
+
+
+def test_received_other_key_leaves_random_handling_alone():
+    settings, calls = _load({'random_order_shows': "{'5': 'A', '7': 'B'}"}, [5],
+                            received_keys={'include_positioned_specials'})
+    calls.reshuffle.assert_called_once_with([7])
+    assert settings.received_random_changes == []

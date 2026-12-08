@@ -58,6 +58,7 @@ def test_daemon_applies_the_setting_on_reload(monkeypatch):
     from tests.test_scan_cooldown import _make_daemon
 
     d = _make_daemon()
+    d._window.getProperty.return_value = ''  # no settings-sync write in progress
     d._settings.maintainsmartplaylist = True
     d._settings.include_positioned_specials = False
     new_settings = MagicMock(keep_logs=True, maintainsmartplaylist=True,

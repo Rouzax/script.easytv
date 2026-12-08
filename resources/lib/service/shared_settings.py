@@ -115,7 +115,9 @@ class SharedSettings:
         self._addon_factory = addon_factory
         self._window = window
         self._notify = notify
-        self._state: SyncState = load_sync_state(state_path, db_name)
+        # Known once the database answered; until then nothing is saved.
+        self._state: SyncState = (load_sync_state(state_path, db_name) if db_name
+                                  else SyncState())
         self._box_id = ''
         self._reconciled = False
         self._applying: Set[str] = set()
@@ -148,8 +150,7 @@ class SharedSettings:
             fingerprint = host_fingerprint()
             self._box_id, _ = box_id(self._path, fingerprint)
             try:
-                if not self._db.settings_tables_ready:
-                    raise RuntimeError("shared settings tables unavailable")
+                self._connect()
                 registered = self._db.get_box_fingerprint(self._box_id)
                 if registered is not None and registered != fingerprint:
                     old = self._box_id
@@ -244,7 +245,22 @@ class SharedSettings:
 
     # -- one run ---------------------------------------------------------
 
+    def _connect(self) -> None:
+        """Check the database answers; learn its name the first time."""
+        # is_available() respects the shared backoff, so a database that is
+        # down costs nothing on most checks.
+        if not self._db.is_available():
+            raise ConnectionError("shared database unavailable")
+        if not self._db.settings_tables_ready:
+            raise RuntimeError("shared settings tables unavailable")
+        if not self._db_name:
+            self._db_name = self._db.database_name
+            unreconciled = self._state.unreconciled
+            self._state = load_sync_state(self._path, self._db_name)
+            self._state.unreconciled = unreconciled
+
     def _run(self) -> List[str]:
+        self._connect()
         rev, epoch = self._db.get_settings_meta()
         if epoch != self._state.epoch:
             if self._state.epoch:
@@ -444,4 +460,5 @@ class SharedSettings:
                       key=key, error=str(e))
 
     def _save(self) -> None:
-        save_sync_state(self._path, self._db_name, self._state)
+        if self._db_name:
+            save_sync_state(self._path, self._db_name, self._state)

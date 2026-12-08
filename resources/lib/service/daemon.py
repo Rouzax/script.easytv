@@ -38,6 +38,8 @@ Logging:
         - settings.threshold (INFO): Watched threshold configured
         - settings.database (DEBUG): Kodi video database backend (shared/local)
         - settings.load (INFO): Settings loaded
+        - settings_sync.create_error (ERROR): Settings sync could not start; the
+            service runs without it
         - playback.fallback (WARNING): Episode not found in expected list
         - playback.watched_fallback (DEBUG): Watched notification completed tracking
             before position check could catch the threshold
@@ -110,11 +112,14 @@ from resources.lib.constants import (
     # Service / system properties
     PROP_SERVICE_RUNNING,
     PROP_SHOWS_WITH_NEXT_EPISODES,
+    PROP_SYNC_APPLYING,
     PROP_SYNC_PENDING_SHOWS,
     PROP_VERSION,
     SETTING_MULTI_INSTANCE_SYNC,
+    SETTINGS_SYNC_INTERVAL_TICKS,
     STEP_ERROR_LOG_INTERVAL_S,
     SYNC_CHECK_INTERVAL_TICKS,
+    SYNC_STATE_FILENAME,
     TARGET_DETECTION_MAX_TICKS,
     TARGET_DETECTION_SLEEP_MS,
 )
@@ -134,6 +139,7 @@ from resources.lib.data.queries import (
     get_unwatched_shows_query,
 )
 from resources.lib.data.random_picks import RandomPickRecorder, read_local_picks
+from resources.lib.data.settings_sync import SYNCED_IDS, set_local_write_hook
 from resources.lib.data.shows import (
     extract_showids_from_playlist,
     fetch_show_episode_data,
@@ -178,6 +184,7 @@ from resources.lib.service.settings import (
     load_settings,
     validate_show_selections,
 )
+from resources.lib.service.shared_settings import SharedSettings
 from resources.lib.utils import (
     StructuredLogger,
     get_bool_setting,
@@ -193,6 +200,33 @@ from resources.lib.utils import (
     runtime_converter,
     service_heartbeat,
 )
+
+
+def _settings_screen_open() -> bool:
+    """Whether a settings dialog or the add-on info screen is open (any add-on).
+
+    Either one holds a copy of the settings and saves it back on OK, over a
+    value written meanwhile. The info screen keeps the copy it loaded for
+    Configure until it closes. Kodi does not reliably say whose screen it
+    is, so any add-on's counts.
+    """
+    return xbmc.getCondVisibility(
+        'Window.IsActive(addonsettings) | Window.IsActive(addoninformation)')
+
+
+def _received_marker(raw: str) -> Optional[Set[str]]:
+    """Setting ids settings sync is writing now, from its window property."""
+    if not raw:
+        return None
+    try:
+        keys = json.loads(raw)
+    except ValueError:
+        keys = None
+    if isinstance(keys, list) and all(isinstance(k, str) for k in keys):
+        return set(keys)
+    # Present but unreadable: still a write by sync, never the user's.
+    return set(SYNCED_IDS)
+
 
 # =============================================================================
 # Icon Persistence
@@ -301,6 +335,10 @@ class ServiceDaemon:
     # Per tick step: when its failure was last logged, and how many repeats
     # were suppressed since. Created on the first failure.
     _step_errors: Optional[Dict[str, Tuple[Optional[float], int]]] = None
+
+    # Settings sync: present only while multi-instance sync is on.
+    _shared_settings: Optional[SharedSettings] = None
+    _settings_sync_ticks: int = 0
     
     def __init__(
         self,
@@ -387,7 +425,14 @@ class ServiceDaemon:
         then performs initial library scan to populate episode data.
         """
         self._log.debug("Initializing service components")
-        
+
+        # Before the scan, so it picks with the values other boxes saved, and
+        # before the LibraryMonitor exists, so the settings-changed events
+        # those writes raise reach no handler: the reload reads them instead.
+        self._start_settings_sync()
+        if self._shared_settings is not None:
+            self.load_initial_settings()
+
         # Create PlaybackMonitor with callbacks
         self._player = PlaybackMonitor(
             window=self._window,
@@ -526,6 +571,7 @@ class ServiceDaemon:
         # tracking that follows it on every tick.
         try:
             self._run_step("library_update", self._process_library_update)
+            self._run_step("settings_sync", self._check_settings_sync)
             self._run_step("shared_db_sync", self._check_shared_db_sync)
             self._run_step("force_sync", self._process_force_sync)
             self._run_step("sync_pending", self._process_sync_pending_shows)
@@ -1255,7 +1301,132 @@ class ServiceDaemon:
         if not self._window.getProperty(PROP_FORCE_SYNC):
             return
         self._window.clearProperty(PROP_FORCE_SYNC)
+        # Settings first: a received random-order list changes which rows
+        # the tracking sync below has to read.
+        self._check_settings_sync(force=True)
         self._check_shared_db_sync(force=True)
+
+    # -- settings sync -----------------------------------------------------
+
+    def _create_shared_settings(self) -> SharedSettings:
+        """Settings sync on the tracking connection, or its own while that fell back."""
+        from resources.lib.data.shared_db import SharedDatabase
+        storage = get_storage()
+        db = storage.db if isinstance(storage, SharedDatabaseStorage) else SharedDatabase()
+        profile = xbmcvfs.translatePath(self._addon.getAddonInfo('profile'))
+        os.makedirs(profile, exist_ok=True)
+        return SharedSettings(
+            db=db,
+            state_path=os.path.join(profile, SYNC_STATE_FILENAME),
+            db_name=db.database_name,
+            is_playing=self._is_video_playing,
+            settings_ui_open=_settings_screen_open,
+            addon_factory=xbmcaddon.Addon,
+            window=self._window,
+            notify=self._notify_settings_received,
+        )
+
+    def _notify_settings_received(self, count: int) -> None:
+        icon = os.path.join(self._addon.getAddonInfo('path'), 'icon.png')
+        xbmcgui.Dialog().notification(
+            'EasyTV', lang(32817) % count, icon, NOTIFICATION_DURATION_MS)
+
+    def _start_settings_sync(self) -> None:
+        """Start settings sync when multi-instance sync is on; never raises."""
+        if not get_bool_setting(SETTING_MULTI_INSTANCE_SYNC):
+            return
+        try:
+            component = self._create_shared_settings()
+        except Exception:
+            self._log.exception("Settings sync could not start",
+                                event="settings_sync.create_error")
+            return
+        self._shared_settings = component
+        self._settings_sync_ticks = 0
+        set_local_write_hook(component.local_write)
+        component.start()
+
+    def _stop_settings_sync(self) -> None:
+        set_local_write_hook(None)
+        self._shared_settings = None
+
+    def _random_picks_writable(self) -> bool:
+        """
+        Whether random-order picks may be written to shared storage.
+
+        Not until settings sync has read the shared values since this box
+        started: until then its random-order list may be out of date, and a
+        pick for a show another box took out of random order would overwrite
+        that box's next episode.
+        """
+        return self._shared_settings is None or self._shared_settings.reconciled
+
+    def _check_settings_sync(self, force: bool = False) -> None:
+        """Receive and send synced settings every SETTINGS_SYNC_INTERVAL_TICKS."""
+        component = self._shared_settings
+        if component is None:
+            return
+        if not force:
+            self._settings_sync_ticks += 1
+            if self._settings_sync_ticks < SETTINGS_SYNC_INTERVAL_TICKS:
+                return
+        self._settings_sync_ticks = 0
+        received = component.check()
+        if received:
+            self._apply_received_settings(set(received))
+
+    def _apply_received_settings(self, keys: Set[str]) -> None:
+        """Act on settings another box saved, now written to this box."""
+        # Read after the check: when Kodi's settings callback already handled
+        # these writes, it reloaded and refreshed, and nothing differs here.
+        old_specials = self._settings.include_positioned_specials
+        self._reload_settings(received_keys=keys)
+        if self._settings.received_random_changes:
+            self._adopt_shared_rows(self._settings.received_random_changes)
+        if old_specials != self._settings.include_positioned_specials:
+            self._log.info(
+                "Positioned specials setting changed, refreshing all shows",
+                event="settings.specials_toggle",
+                enabled=self._settings.include_positioned_specials,
+            )
+            self.refresh_show_episodes(showids=self._all_shows_list, bulk=True)
+
+    def _adopt_shared_rows(self, show_ids: List[int]) -> None:
+        """
+        Take the next episode another box stored for shows it moved in or out
+        of random order.
+
+        That box picked (or went back to the sequential episode) and wrote
+        the row before it sent the setting, so this box reads the row and
+        writes nothing: writing its own pick would make the boxes disagree.
+        """
+        storage = get_storage()
+        if not isinstance(storage, SharedDatabaseStorage):
+            # Tracking fell back to this box alone: no shared row to read.
+            self.refresh_show_episodes(showids=list(show_ids))
+            return
+        storage.get_ondeck_bulk(list(show_ids), refresh_display=True)
+        refreshed = storage.last_refreshed_show_ids
+        for show_id in show_ids:
+            if show_id in refreshed:
+                self._update_smartplaylist(show_id, quiet=True)
+
+    def _reload_settings(self, received_keys: Optional[Set[str]] = None) -> None:
+        assert self._episode_tracker is not None
+        self._settings = load_settings(
+            firstrun=False,
+            window=self._window,
+            addon=self._addon,
+            logger=self._log,
+            on_add_random_show=self._add_to_shows_with_next_episodes,
+            on_reshuffle_random_shows=self._reshuffle_random_order_shows,
+            on_store_next_ep=self._episode_tracker.cache_next_episode,
+            on_remove_show=self._remove_from_shows_with_next_episodes,
+            on_update_smartplaylist=self._update_smartplaylist,
+            shows_with_next_episodes=self._state.shows_with_next_episodes,
+            received_keys=received_keys,
+        )
+        StructuredLogger.set_debug_enabled(self._settings.keep_logs)
 
     def _reshuffle_random_order_shows(self, shows: List[int]) -> None:
         """
@@ -1799,12 +1970,14 @@ class ServiceDaemon:
                     if sid in self._settings.random_order_shows
                 ]
                 current_picks: Dict[int, int] = {}
-                write_random_through = True
+                write_random_through = self._random_picks_writable()
+                picks_read_failed = False
                 if random_ids:
                     shared_picks = storage.get_current_picks(random_ids)
                     if shared_picks is None:
                         current_picks = read_local_picks(random_ids)
                         write_random_through = False
+                        picks_read_failed = True
                     else:
                         current_picks = shared_picks
                 picks_kept = picks_made = 0
@@ -1970,7 +2143,8 @@ class ServiceDaemon:
                     event="random_pick.refresh",
                     kept=picks_kept,
                     repicked=picks_made,
-                    read_failed=not write_random_through,
+                    read_failed=picks_read_failed,
+                    written_through=write_random_through,
                 )
 
             # Drop fully-watched shows from the local list (the no-episodes
@@ -2183,7 +2357,10 @@ class ServiceDaemon:
 
         Reloads all settings and updates component configurations.
         """
-        assert self._episode_tracker is not None
+        # Written by settings sync, not the user: handled as received, and
+        # never sent back.
+        received_keys = _received_marker(self._window.getProperty(PROP_SYNC_APPLYING))
+
         # Store old values before reload for change detection
         old_maintainsmartplaylist = self._settings.maintainsmartplaylist
         old_include_positioned_specials = self._settings.include_positioned_specials
@@ -2201,27 +2378,19 @@ class ServiceDaemon:
             if not new_sync_enabled:
                 from resources.lib.data.shared_db import SharedDatabase
                 SharedDatabase.clear_advertised_config(reason="setting_disabled")
+                self._stop_settings_sync()
             reset_storage()
             self._sync_enabled = new_sync_enabled
             if new_sync_enabled:
                 self._sync_tick_counter = 0
                 self._last_sync_rev = 0
                 self._last_sync_updated_at = None
+                # Joining adopts the values other boxes saved, so this save's
+                # synced settings are treated as received, not as edits.
+                self._start_settings_sync()
+                received_keys = set(SYNCED_IDS)
 
-        self._settings = load_settings(
-            firstrun=False,
-            window=self._window,
-            addon=self._addon,
-            logger=self._log,
-            on_add_random_show=self._add_to_shows_with_next_episodes,
-            on_reshuffle_random_shows=self._reshuffle_random_order_shows,
-            on_store_next_ep=self._episode_tracker.cache_next_episode,
-            on_remove_show=self._remove_from_shows_with_next_episodes,
-            on_update_smartplaylist=self._update_smartplaylist,
-            shows_with_next_episodes=self._state.shows_with_next_episodes,
-        )
-        
-        StructuredLogger.set_debug_enabled(self._settings.keep_logs)
+        self._reload_settings(received_keys=received_keys)
 
         # Re-initialize storage if sync setting was just enabled
         if sync_changed and new_sync_enabled:
@@ -2246,7 +2415,14 @@ class ServiceDaemon:
                 enabled=self._settings.include_positioned_specials
             )
             self.refresh_show_episodes(showids=self._all_shows_list, bulk=True)
-    
+
+        if received_keys and self._settings.received_random_changes:
+            self._adopt_shared_rows(self._settings.received_random_changes)
+
+        # Last, so a send happens only after this box acted on the change.
+        if self._shared_settings is not None and not received_keys:
+            self._shared_settings.on_local_change()
+
     def load_initial_settings(self) -> None:
         """
         Load initial settings at service startup.

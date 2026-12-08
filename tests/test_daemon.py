@@ -213,6 +213,24 @@ class TestRandomOrderKeepsPick:
         assert call.args[0] == 103
         assert call.kwargs["write_through"] is False
 
+    @pytest.mark.parametrize("bulk", [True, False])
+    def test_unreconciled_start_writes_no_random_pick(self, mocker, make_daemon, bulk):
+        # Settings sync could not reach the database at start, so this box's
+        # random-order list may be out of date: its picks stay local.
+        d = make_daemon(tracked=[SHOW], random_order=[SHOW])
+        d._shared_settings = MagicMock(reconciled=False)
+        _, _, _, call = self._run(mocker, lambda **kw: d, _eps([101, 102, 103, 104]),
+                                  picks={SHOW: 102}, bulk=bulk)
+        assert call.args[0] == 102
+        assert call.kwargs["write_through"] is False
+
+    def test_unreconciled_start_still_writes_sequential_shows(self, mocker, make_daemon):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+        d._shared_settings = MagicMock(reconciled=False)
+        _, _, _, call = self._run(mocker, lambda **kw: d, _eps([101, 102, 103]),
+                                  picks={}, bulk=False, random_order=())
+        assert call.kwargs.get("write_through", True) is True
+
     def test_sequential_shows_do_not_read_picks(self, mocker, make_daemon):
         _, storage, _, call = self._run(mocker, make_daemon, _eps([101, 102, 103]),
                                         picks={SHOW: 102}, bulk=False, random_order=())

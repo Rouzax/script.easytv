@@ -24,6 +24,10 @@ class FakeDB:
         self.fail = False
         self.boxes = {}
         self.writes = []
+        self.database_name = 'easytv_db'
+
+    def is_available(self):
+        return not self.fail
 
     def _check(self):
         if self.fail:
@@ -113,7 +117,7 @@ class Box:
             addon.setSetting.side_effect = set_and_record
             return addon
         self.sync = SharedSettings(
-            db, self.path, 'easytv_db',
+            db, self.path, '',
             is_playing=lambda: self.flags['playing'],
             settings_ui_open=lambda: self.flags['ui'],
             addon_factory=factory, window=self.window, notify=self.notify)
@@ -470,7 +474,7 @@ def test_start_failure_marks_unreconciled(db, tmp_path):
     with patch.object(mod, 'log'):
         assert box.start() is False
     assert box.sync.reconciled is False
-    assert box.state.unreconciled is True
+    assert box.sync._state.unreconciled is True
 
 
 def test_first_receive_clears_unreconciled(db, tmp_path):
@@ -518,3 +522,33 @@ def test_join_does_not_seed_an_unreadable_local_value(db, tmp_path):
     box.start()
     assert (ADDON_ID, PS) not in db.rows
     assert (ADDON_ID, RO) in db.rows
+
+
+def test_state_keyed_by_database_name_learned_on_first_contact(db, tmp_path):
+    box = _joined(db, tmp_path)
+    assert load_sync_state(box.path, 'easytv_db').joined == {'tracking'}
+    db.database_name = 'other_db'
+    other = Box(db, tmp_path)
+    other.path = box.path
+    other.sync._path = box.path
+    other.start()
+    assert load_sync_state(box.path, 'other_db').joined == {'tracking'}
+    assert load_sync_state(box.path, 'easytv_db').joined == {'tracking'}
+
+
+def test_unavailable_database_is_not_queried(db, tmp_path):
+    box = Box(db, tmp_path)
+    db.fail = True
+    db.get_settings_meta = MagicMock(side_effect=AssertionError("queried"))
+    with patch.object(mod, 'log'):
+        assert box.start() is False
+        assert box.sync.check() == []
+
+
+def test_start_failure_before_first_contact_writes_no_database_entry(db, tmp_path):
+    db.fail = True
+    box = Box(db, tmp_path)
+    with patch.object(mod, 'log'):
+        box.start()
+    with open(box.path) as fh:
+        assert json.load(fh).get('databases', {}) == {}

@@ -23,13 +23,15 @@ Logging:
         - settings.id_shift (INFO): Show ID changed, migrated to new ID via title match
         - settings.validation_complete (INFO): Settings validation summary
         - settings.orphan_cleanup (INFO): Orphaned show IDs removed from settings
+        - settings.random_received (DEBUG): Random-order list applied from another
+          box; the changed shows take the shared next episode
 """
 from __future__ import annotations
 
 import ast
 import os
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
 import xbmcaddon
 import xbmcgui
@@ -420,6 +422,9 @@ class ServiceSettings:
     
     # Random order shows (list of show IDs)
     random_order_shows: List[int] = field(default_factory=list)
+    # Shows added to or removed from random order by a received value
+    # (settings sync): their episode comes from the shared rows.
+    received_random_changes: List[int] = field(default_factory=list)
     
     # Manual show selection (list of show IDs for usersel filter)
     selection: List[int] = field(default_factory=list)
@@ -501,6 +506,7 @@ def load_settings(
     on_remove_show: Optional[RemoveShowCallback] = None,
     on_update_smartplaylist: Optional[UpdatePlaylistCallback] = None,
     shows_with_next_episodes: Optional[List[int]] = None,
+    received_keys: Optional[Set[str]] = None,
 ) -> ServiceSettings:
     """
     Load all settings from the addon configuration.
@@ -519,6 +525,11 @@ def load_settings(
         on_remove_show: Callback to remove a show from tracking.
         on_update_smartplaylist: Callback to update smart playlists.
         shows_with_next_episodes: Current list of tracked shows.
+        received_keys: Settings just applied from another box (settings
+            sync). For random_order_shows, nothing is picked or written:
+            the box that saved the change did that, and its shows are
+            returned in ``received_random_changes`` to be read from the
+            shared rows.
     
     Returns:
         ServiceSettings containing all loaded settings.
@@ -632,8 +643,20 @@ def load_settings(
     # when multiple onSettingsChanged events fire in quick succession
     window.setProperty("EasyTV.random_order_shows", str(settings.random_order_shows))
     
+    received_random = 'random_order_shows' in (received_keys or ())
+
     # Handle changes to random_order_shows
-    if old_random_order_shows != settings.random_order_shows and not firstrun:
+    if old_random_order_shows != settings.random_order_shows and not firstrun and received_random:
+        for show_id in settings.random_order_shows:
+            if show_id not in old_random_order_shows:
+                if on_add_random_show:
+                    on_add_random_show(show_id)
+                settings.received_random_changes.append(show_id)
+        settings.received_random_changes.extend(
+            sid for sid in old_random_order_shows if sid not in settings.random_order_shows)
+        log.debug("Random order shows received", event="settings.random_received",
+                  changed=settings.received_random_changes)
+    elif old_random_order_shows != settings.random_order_shows and not firstrun:
         # Process newly added random order shows
         for show_id in settings.random_order_shows:
             if show_id not in old_random_order_shows:

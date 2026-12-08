@@ -925,6 +925,11 @@ class SharedDatabase:
             cursor.close()
 
     @property
+    def database_name(self) -> str:
+        """Name of the database holding EasyTV's tables (known once connected)."""
+        return self._easytv_db_name
+
+    @property
     def settings_tables_ready(self) -> bool:
         """True once the synced-settings tables exist on this store."""
         return self._settings_tables_ready
