@@ -53,6 +53,14 @@ Your MySQL/MariaDB Server
 
 Every time you watch an episode, EasyTV writes the updated "next episode" to this shared database. Other instances detect the change via a revision counter and refresh their local data.
 
+### Shared Episode Analysis
+
+EasyTV measures each show's episode lengths and stream details (resolution, audio, subtitles) by asking Kodi for every episode's stream information. On a large library that takes a while the first time (for example about 30 seconds for 400 shows). With sync on, the results are stored in the shared database as well, so a new device, or one whose EasyTV data was reset, reuses what another device already measured instead of measuring the whole library again.
+
+- Only shows whose episode count changed are measured again, as without sync.
+- Each device also keeps its own copy in its EasyTV data folder. It is used when the database cannot be reached, so an outage does not mean measuring everything again.
+- A device that already measured shows adds any the shared copy is missing when it starts.
+
 ### Auto-Detection
 
 EasyTV reads your database connection details directly from Kodi's `advancedsettings.xml`. You don't need to enter any credentials. If Kodi can connect to your shared database, so can EasyTV.
@@ -182,7 +190,7 @@ You can clear all shared sync data if you need a fresh start:
 2. Click **Clear sync data...**
 3. Confirm the action
 
-This deletes all show tracking data from the shared database and resets the revision counter. The next service restart will repopulate the data.
+This deletes all show tracking data and the shared episode analysis from the shared database, and resets the revision counter. The next service restart will repopulate the data; the shared episode analysis is filled again from each device's own copy, so nothing has to be measured again.
 
 ### When to Clear Sync Data
 

@@ -78,6 +78,7 @@ When EasyTV installs, its background service starts and:
 |----------|--------------|-------|
 | **First run** | 2-30 seconds | Depends on library size and hardware |
 | **Subsequent runs** | Under 1 second | Duration data is cached to disk |
+| **New device joining [multi-instance sync](multi-instance-sync.md)** | About as fast as a subsequent run | Reuses the analysis another device already stored in the shared database |
 
 *Large libraries on network storage or low-power devices (Raspberry Pi) take longer on first run.*
 

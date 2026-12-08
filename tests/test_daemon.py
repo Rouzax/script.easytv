@@ -148,6 +148,12 @@ def _eps(ids, watched=()):
     ]
 
 
+def _empty_caches():
+    from resources.lib.data.cache_store import AnalysisCaches
+    empty = {"version": 1, "shows": {}}
+    return AnalysisCaches(empty, empty, empty, empty, False)
+
+
 class TestRandomOrderKeepsPick:
     """A random-order show keeps its pick until that episode is watched."""
 
@@ -165,8 +171,8 @@ class TestRandomOrderKeepsPick:
                      return_value={SHOW})
         mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=False)
         # Post-loop cache work of the bulk path is not under test here.
-        for name in ("load_duration_cache", "load_streamdetails_cache"):
-            mocker.patch(f"resources.lib.service.daemon.{name}", return_value={})
+        mocker.patch("resources.lib.service.daemon.load_analysis_caches",
+                     return_value=_empty_caches())
         for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
             mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
         local = mocker.patch("resources.lib.service.daemon.read_local_picks",
@@ -249,8 +255,8 @@ class TestBulkReadOrder:
         mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
                      return_value={SHOW})
         mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=True)
-        for name in ("load_duration_cache", "load_streamdetails_cache"):
-            mocker.patch(f"resources.lib.service.daemon.{name}", return_value={})
+        mocker.patch("resources.lib.service.daemon.load_analysis_caches",
+                     return_value=_empty_caches())
         for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
             mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
         storage = mocker.MagicMock()
@@ -277,8 +283,8 @@ class TestBulkConflictsAreRederived:
         mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
                      return_value={SHOW})
         mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=True)
-        for name in ("load_duration_cache", "load_streamdetails_cache"):
-            mocker.patch(f"resources.lib.service.daemon.{name}", return_value={})
+        mocker.patch("resources.lib.service.daemon.load_analysis_caches",
+                     return_value=_empty_caches())
         for name in ("get_shows_needing_calculation", "get_shows_needing_streamdetails"):
             mocker.patch(f"resources.lib.service.daemon.{name}", return_value=set())
         storage = mocker.MagicMock()
@@ -322,3 +328,72 @@ class TestBulkConflictsAreRederived:
         d.refresh_show_episodes(showids=[SHOW], bulk=False)
 
         assert calls == [([SHOW], False)]
+
+
+class TestBulkRefreshCaches:
+    """The bulk refresh loads and saves the analysis caches through the store."""
+
+    def _run(self, mocker, make_daemon, shared=False, caches=None, export=False):
+        d = make_daemon(tracked=[SHOW], random_order=[])
+        d._settings.playlist_export_episodes = export
+
+        def fake_query(query, *_args):
+            if query.get("method") == "VideoLibrary.GetTVShows":
+                return {"tvshows": [{"tvshowid": SHOW, "year": 0}]}
+            return {"episodes": _eps([101, 102])}
+
+        mocker.patch("resources.lib.service.daemon.json_query", side_effect=fake_query)
+        mocker.patch("resources.lib.service.daemon.query_unwatched_show_ids",
+                     return_value={SHOW})
+        mocker.patch("resources.lib.service.daemon.is_shared_storage", return_value=shared)
+        storage = mocker.MagicMock()
+        storage.batch_conflicts.return_value = set()
+        mocker.patch("resources.lib.service.daemon.get_storage", return_value=storage)
+        load = mocker.patch("resources.lib.service.daemon.load_analysis_caches",
+                            return_value=caches or _empty_caches())
+        save = mocker.patch("resources.lib.service.daemon.save_analysis_caches")
+        return d, storage, load, save
+
+    def test_bulk_refresh_saves_only_recomputed_shows(self, mocker, make_daemon):
+        d, _storage, _load, save = self._run(mocker, make_daemon)
+        d.refresh_show_episodes(showids=[SHOW], bulk=True)
+        kwargs = save.call_args.kwargs
+        assert kwargs["duration_changed"] == {SHOW}
+        assert kwargs["streamdetails_changed"] == {SHOW}
+
+    def test_cached_show_is_not_recomputed(self, mocker, make_daemon):
+        from resources.lib.data.cache_store import AnalysisCaches
+        dur = {"version": 1, "shows": {str(SHOW): {
+            "title": "Show", "median_seconds": 1500, "episode_count": 2,
+            "calculated_at": "x"}}}
+        sd = {"version": 1, "shows": {str(SHOW): {
+            "episode_count": 2, "episodes": {"101": {"duration": 1500}}}}}
+        caches = AnalysisCaches(dur, sd, dur, sd, True)
+        d, _storage, _load, save = self._run(mocker, make_daemon, caches=caches)
+        d.refresh_show_episodes(showids=[SHOW], bulk=True)
+        kwargs = save.call_args.kwargs
+        assert kwargs["duration_changed"] == set()
+        assert kwargs["streamdetails_changed"] == set()
+        d._window.setProperty.assert_any_call(f"EasyTV.{SHOW}.Duration", "1500")
+
+    @pytest.mark.parametrize("shared", [True, False])
+    def test_shared_storage_passes_its_database(self, mocker, make_daemon, shared):
+        d, storage, load, save = self._run(mocker, make_daemon, shared=shared)
+        d.refresh_show_episodes(showids=[SHOW], bulk=True)
+        expected = storage.db if shared else None
+        assert load.call_args.args[0] is expected
+        assert save.call_args.args[0] is expected
+
+    def test_failed_refresh_discards_the_playlist_batch(self, mocker, make_daemon):
+        from resources.lib.data import smart_playlists
+        d, _storage, load, _save = self._run(mocker, make_daemon, export=True)
+        load.side_effect = RuntimeError("boom")
+        flush = mocker.patch("resources.lib.service.daemon.flush_playlist_batch")
+
+        with pytest.raises(RuntimeError):
+            d.refresh_show_episodes(showids=[SHOW], bulk=True)
+
+        # A flush rebuilds every playlist from the collected shows, so a
+        # half-collected batch must not be written.
+        flush.assert_not_called()
+        assert smart_playlists.is_batch_mode() is False
