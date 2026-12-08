@@ -444,6 +444,50 @@ def test_lost_pending_edit_reports_the_applied_key(db, tmp_path):
     assert box.sync.check() == [PS]
 
 
+
+def _restarted(db, tmp_path, box):
+    """The same box after Kodi restarts: same state file and settings."""
+    return Box(db, tmp_path, **box.store.values)
+
+
+def test_edit_made_while_database_down_at_start_is_sent_when_it_answers(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.fail = True
+    again = _restarted(db, tmp_path, box)
+    with patch.object(mod, 'log'):
+        again.start()
+        again.store.values[PS] = 'true'
+        again.sync.on_local_change()
+        db.fail = False
+        again.sync.check()
+    assert db.rows[(ADDON_ID, PS)][0] == 'true'
+
+
+def test_unsent_edit_loses_to_a_newer_change_from_another_box(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(1)})
+    again = _restarted(db, tmp_path, box)
+    again.store.values[RO] = d(1, 2)
+    db.put(RO, d(1, 5))  # another box, after this one last received
+    again.start()
+    assert db.rows[(ADDON_ID, RO)][0] == d(1, 5)
+    assert again.store.values[RO] == d(1, 5)
+
+
+def test_edit_made_while_sync_was_off_is_sent_when_it_starts_again(db, tmp_path):
+    box = _joined(db, tmp_path)
+    again = _restarted(db, tmp_path, box)
+    again.store.values[PS] = 'true'
+    again.start()
+    assert db.rows[(ADDON_ID, PS)][0] == 'true'
+
+
+def test_restart_without_edits_sends_nothing(db, tmp_path):
+    box = _joined(db, tmp_path, **{RO: d(1)})
+    db.writes.clear()
+    _restarted(db, tmp_path, box).start()
+    assert db.writes == []
+
+
 # --- EasyTV's own writes ---------------------------------------------------
 
 def test_local_write_updates_snapshot_only(db, tmp_path):

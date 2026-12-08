@@ -152,7 +152,7 @@ When another device adds a show to random order, the other devices show the epis
 
 If two devices change the random-order list at about the same time, both changes are kept: a show added on one device and a show added on the other both end up in the list.
 
-A change made while the database can't be reached is sent once it is back. If another device changed the same setting in the meantime, that device's change wins and yours is dropped. The log records this as `settings_sync.pending_lost`.
+A change made while the database can't be reached is sent once it is back, even if Kodi was restarted in between. The same goes for a change made while sync was turned off on this device: it is sent when you turn sync back on. In both cases, if another device changed the same setting in the meantime, that device's change wins and yours is dropped. The log records this as `settings_sync.pending_lost`.
 
 ### Turning Sync On for Another Device
 

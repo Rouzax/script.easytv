@@ -42,6 +42,7 @@ Logging:
         - settings_sync.send (INFO): A user edit sent to the other boxes
         - settings_sync.send_failed (WARNING): Edit kept as pending
         - settings_sync.pending_lost (INFO): A pending edit lost to a newer one
+        - settings_sync.unsent_found (INFO): An edit no send saw, queued to send
         - settings_sync.value_rejected (WARNING): Invalid value in the database
         - settings_sync.apply_deferred (DEBUG): Apply put off (screen or playback)
         - settings_sync.apply_retry (WARNING): Apply still not stored after retries
@@ -283,6 +284,8 @@ class SharedSettings:
         applied: List[str] = []
         if TRACKING not in self._state.joined:
             applied += self._join()
+        else:
+            self._queue_unsent_edits()
         if not self._busy():
             applied += self._retry_deferred()
         applied += self._send_pending()
@@ -319,6 +322,25 @@ class SharedSettings:
         if changes:
             self._notify(len(changes))
         return list(changes)
+
+    def _queue_unsent_edits(self) -> None:
+        """
+        Queue edits no send saw: made while the database was down at Kodi
+        start (the state was not loaded yet) or while sync was off.
+
+        They go out like any kept edit, conditional on the revision this
+        box last received, so a newer change from another box still wins.
+        """
+        addon = self._addon_factory()
+        for key in _KEYS:
+            snap = self._state.snapshot.get(key)
+            if snap is None or key in self._state.pending or key in self._applying:
+                continue
+            current = validate_value(key, addon.getSetting(key))
+            if current is not None and current != snap['value']:
+                self._state.pending[key] = self._state.last_applied_rev
+                log.info("Unsent settings edit found", event="settings_sync.unsent_found",
+                         key=key)
 
     def _retry_deferred(self) -> List[str]:
         applied: List[str] = []
