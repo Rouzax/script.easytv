@@ -236,13 +236,17 @@ def extract_episode_streamdetails(
 
 def get_shows_needing_streamdetails(
     cache: Dict[str, Any],
-    current_episode_counts: Dict[int, int]
+    current_episode_counts: Dict[int, int],
+    current_episode_ids: Optional[Dict[int, Set[int]]] = None,
 ) -> Set[int]:
     """
     Determine which shows need their streamdetails requeried.
 
     A show needs requerying if it is not in the cache, its episode count
-    changed, or it has no episode data stored.
+    changed, it has no episode data stored, or none of its current episode
+    ids is in the stored data. That last case is a library rebuild, which
+    renumbers episodes; a partial match is normal, because episodes
+    without video streams are never stored.
     """
     needs_query: Set[int] = set()
     cached_shows = cache.get('shows', {})
@@ -263,6 +267,11 @@ def get_shows_needing_streamdetails(
 
         cached_episodes = cached_data.get('episodes')
         if not cached_episodes:
+            needs_query.add(show_id)
+            continue
+
+        episode_ids = (current_episode_ids or {}).get(show_id)
+        if episode_ids and not any(str(e) in cached_episodes for e in episode_ids):
             needs_query.add(show_id)
 
     cached_count = len(current_episode_counts) - len(needs_query)

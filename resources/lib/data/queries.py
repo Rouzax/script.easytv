@@ -379,6 +379,16 @@ def build_add_movie_query(movie_id: int) -> Dict[str, Any]:
 # TV Show Queries
 # =============================================================================
 
+def build_all_show_ids_query() -> Dict[str, Any]:
+    """Every TV show in the library, ids only, watched or not."""
+    return {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "VideoLibrary.GetTVShows",
+        "params": {"properties": []},
+    }
+
+
 def get_unwatched_shows_query() -> Dict[str, Any]:
     """
     Get TV shows with unwatched episodes.

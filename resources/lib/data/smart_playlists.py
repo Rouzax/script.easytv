@@ -62,6 +62,7 @@ Logging:
         - playlist.write (DEBUG): Playlist file written
         - playlist.fail (ERROR): Playlist write failed
         - playlist.batch_flush (DEBUG): Batch mode flushed
+        - playlist.batch_discarded (WARNING): Failed bulk refresh, batch dropped unwritten
         - playlist.version_mismatch (INFO): Format version changed, regenerating
     See LOGGING.md for full guidelines.
 """
@@ -265,6 +266,22 @@ def start_playlist_batch() -> None:
         'removals': set()  # show_ids to remove
     }
     log.debug("Playlist batch mode started")
+
+
+def discard_playlist_batch() -> None:
+    """
+    Leave batch mode without writing anything.
+
+    For a bulk refresh that failed part-way: the playlist files keep their
+    previous content instead of being rebuilt from a partial batch.
+    """
+    global _batch_mode, _batch_updates
+    if not _batch_mode:
+        return
+    _batch_mode = False
+    _batch_updates = {}
+    log.warning("Playlist batch discarded, playlists left unchanged",
+                event="playlist.batch_discarded")
 
 
 def flush_playlist_batch(

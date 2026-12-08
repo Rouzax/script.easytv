@@ -114,3 +114,19 @@ class TestBuildUpdatedCache:
         old = self._cache({'100': {'median_seconds': 2000, 'episode_count': 10, 'title': 'Old Name'}})
         result = build_updated_cache(old, {100: 10}, {}, {100: 'New Name'})
         assert result['shows']['100']['title'] == 'New Name'
+
+
+class TestShowIdReuse:
+    """After a library rebuild Kodi can give an old show's id to another show."""
+
+    def test_different_title_means_recalculate(self):
+        cache = {'shows': {'5': {'title': 'Old Show', 'median_seconds': 1800,
+                                 'episode_count': 10}}}
+        assert get_shows_needing_calculation(cache, {5: 10}, {5: 'New Show'}) == {5}
+
+    def test_same_or_unknown_title_keeps_the_entry(self):
+        cache = {'shows': {'5': {'title': 'Show', 'median_seconds': 1800, 'episode_count': 10},
+                           '6': {'title': '', 'median_seconds': 1800, 'episode_count': 10}}}
+        assert get_shows_needing_calculation(
+            cache, {5: 10, 6: 10}, {5: 'Show', 6: 'Other'}) == set()
+        assert get_shows_needing_calculation(cache, {5: 10}) == set()

@@ -258,7 +258,8 @@ def calculate_median_duration(episodes: List[Dict[str, Any]]) -> int:
 
 def get_shows_needing_calculation(
     cache: Dict[str, Any],
-    current_episode_counts: Dict[int, int]
+    current_episode_counts: Dict[int, int],
+    current_titles: Optional[Dict[int, str]] = None,
 ) -> Set[int]:
     """
     Determine which shows need their duration recalculated.
@@ -310,6 +311,14 @@ def get_shows_needing_calculation(
         # Recalculate if previously had no duration data
         # (episodes existed but streamdetails was missing)
         if cached_median == 0 and episode_count > 0:
+            needs_calculation.add(show_id)
+            continue
+
+        # A library rebuild can give a removed show's id to another show
+        # with the same episode count; a different title gives that away.
+        cached_title = cached_data.get('title', '')
+        current_title = (current_titles or {}).get(show_id, '')
+        if cached_title and current_title and cached_title != current_title:
             needs_calculation.add(show_id)
     
     # Log summary

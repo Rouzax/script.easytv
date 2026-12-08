@@ -85,6 +85,14 @@ def _is_privilege_error(exc: BaseException) -> bool:
 if TYPE_CHECKING:
     from pymysql import Connection
 
+
+# Columns of each shared cache table after show_id, in insert order. Also the
+# allow-list of cache table names that may appear in SQL text.
+_CACHE_COLUMNS: Dict[str, Tuple[str, ...]] = {
+    'duration_cache': ('title', 'median_seconds', 'episode_count', 'calculated_at'),
+    'streamdetails_cache': ('episode_count', 'episodes'),
+}
+
 log = get_logger('shareddb')
 
 # Window for storing sync revision
@@ -172,6 +180,7 @@ class SharedDatabase:
         self._batch_final_rev: Optional[int] = None
         self._batch_conflicts: Set[int] = set()
         self._batch_peer_wrote: bool = False
+        self._cache_tables_ready: bool = False
     
     def is_available(self) -> bool:
         """
@@ -746,6 +755,7 @@ class SharedDatabase:
                         prefix=self._table_prefix)
             
             cursor.close()
+        self._create_cache_tables()
     
     def advertise_config(self) -> None:
         """Advertise DB location via window properties for clone access."""
@@ -811,6 +821,199 @@ class SharedDatabase:
             (key_name, int_value) VALUES ('schema_version', %s)
         """, (EASYTV_SCHEMA_VERSION,))
     
+    def _create_cache_tables(self) -> None:
+        """
+        Create the shared analysis cache tables, apart from the tracking schema.
+
+        A failure here only disables cache sharing: tracking keeps working
+        and the bulk refresh uses the local JSON caches.
+        """
+        conn = self._get_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS {self._table('duration_cache')} (
+                    show_id        INT PRIMARY KEY,
+                    title          VARCHAR(255),
+                    median_seconds INT,
+                    episode_count  INT,
+                    calculated_at  VARCHAR(32)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """)
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS {self._table('streamdetails_cache')} (
+                    show_id       INT PRIMARY KEY,
+                    episode_count INT,
+                    episodes      JSON
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """)
+            conn.commit()
+            self._cache_tables_ready = True
+        except Exception as e:
+            self._cache_tables_ready = False
+            log.warning("Shared cache tables unavailable, using local caches",
+                        event="shareddb.cache_tables_error", error=str(e))
+        finally:
+            cursor.close()
+
+    @property
+    def cache_tables_ready(self) -> bool:
+        """True once the shared analysis cache tables exist on this store."""
+        return self._cache_tables_ready
+
+    def _cache_table(self, table: str) -> str:
+        # Table names go into SQL text, so only the two cache tables pass.
+        if table not in _CACHE_COLUMNS:
+            raise ValueError(f"Not a cache table: {table}")
+        return self._table(table)
+
+    def get_cache_counts(self, table: str) -> Dict[int, int]:
+        """Episode count per show in a shared cache table (no payload read)."""
+        name = self._cache_table(table)
+        conn = self._get_connection()
+        conn.commit()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(f"SELECT show_id, episode_count FROM {name}")
+            return {int(show_id): count for show_id, count in cursor.fetchall()}
+        finally:
+            cursor.close()
+
+    def get_cache_rows(
+        self,
+        table: str,
+        show_ids: Optional[List[int]] = None,
+    ) -> Dict[int, Dict[str, Any]]:
+        """
+        Read rows of a shared cache table, keyed by show id.
+
+        Reads every row, or only ``show_ids`` when given (an empty list
+        reads nothing).
+
+        Values are returned unvalidated (rows are untrusted input; the
+        cache store checks them). An episodes payload that is not valid
+        JSON reads as None. Database errors propagate.
+        """
+        name = self._cache_table(table)
+        columns = _CACHE_COLUMNS[table]
+        if show_ids is not None and not show_ids:
+            return {}
+        sql = f"SELECT show_id, {', '.join(columns)} FROM {name}"
+        params: List[int] = []
+        if show_ids is not None:
+            params = [int(i) for i in show_ids]
+            sql += f" WHERE show_id IN ({','.join(['%s'] * len(params))})"
+        conn = self._get_connection()
+        conn.commit()
+        cursor = conn.cursor()
+        try:
+            if params:
+                cursor.execute(sql, params)
+            else:
+                cursor.execute(sql)
+            rows: Dict[int, Dict[str, Any]] = {}
+            for show_id, *values in cursor.fetchall():
+                row = dict(zip(columns, values))
+                if 'episodes' in row:
+                    try:
+                        row['episodes'] = json.loads(row['episodes'])
+                    except (TypeError, ValueError):
+                        row['episodes'] = None
+                rows[int(show_id)] = row
+            return rows
+        finally:
+            cursor.close()
+
+    def write_cache_rows(
+        self,
+        table: str,
+        rows: Dict[int, Dict[str, Any]],
+        only_missing: bool = False,
+    ) -> int:
+        """
+        Store cache rows for the given shows in one transaction.
+
+        Upserts by default; with ``only_missing`` existing rows win
+        (seeding). Cache writes bump no revision: peers read the tables at
+        their next bulk refresh, not through the change signal.
+        Database errors propagate.
+
+        Returns:
+            Number of rows sent.
+        """
+        name = self._cache_table(table)
+        if not rows:
+            return 0
+        columns = _CACHE_COLUMNS[table]
+        params = []
+        for show_id, row in rows.items():
+            values = [row.get(c) for c in columns]
+            if table == 'streamdetails_cache':
+                values[-1] = json.dumps(row.get('episodes') or {},
+                                        separators=(",", ":"))
+            params.append((int(show_id), *values))
+        placeholders = ", ".join(["%s"] * (len(columns) + 1))
+        verb = "INSERT IGNORE INTO" if only_missing else "INSERT INTO"
+        sql = f"{verb} {name} (show_id, {', '.join(columns)}) VALUES ({placeholders})"
+        if not only_missing:
+            sql += " ON DUPLICATE KEY UPDATE " + ", ".join(
+                f"{c} = VALUES({c})" for c in columns)
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            cursor.executemany(sql, params)
+            conn.commit()
+            return len(params)
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def delete_cache_rows(self, show_ids: List[int]) -> None:
+        """Delete both caches' rows for the given shows. Errors propagate."""
+        if not show_ids:
+            return
+        placeholders = ",".join(["%s"] * len(show_ids))
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            for table in _CACHE_COLUMNS:
+                cursor.execute(
+                    f"DELETE FROM {self._table(table)} WHERE show_id IN ({placeholders})",
+                    list(show_ids))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def delete_cache_rows_not_in(self, library_ids: Set[int]) -> None:
+        """
+        Delete both caches' rows of shows not in ``library_ids``.
+
+        An empty set deletes nothing, so a failed library query cannot
+        empty the caches. Errors propagate.
+        """
+        if not library_ids or not self._cache_tables_ready:
+            return
+        ids = sorted(int(i) for i in library_ids)
+        placeholders = ",".join(["%s"] * len(ids))
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            for table in _CACHE_COLUMNS:
+                cursor.execute(
+                    f"DELETE FROM {self._table(table)} WHERE show_id NOT IN ({placeholders})",
+                    ids)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
     def _table(self, name: str) -> str:
         """
         Get the full table name with optional prefix.
@@ -1551,6 +1754,10 @@ class SharedDatabase:
             valid_count = 0
             migrated_count = 0
             orphaned_ids: List[int] = []
+            # Stream-details payloads are keyed by episode ids, which a
+            # rebuild changes too, so a migrated show's cache rows are
+            # dropped and recomputed rather than moved.
+            moved_ids: List[int] = []
 
             for stored_id, (stored_title, stored_year) in stored_shows.items():
                 # Check if stored ID still exists with same title+year
@@ -1584,6 +1791,7 @@ class SharedDatabase:
                     elif self.migrate_show_id(stored_id, new_id, clear_episode_lists=True):
                         # Found match with different ID - migrate
                         migrated_count += 1
+                        moved_ids.append(stored_id)
                         log.info("Show ID migrated via title+year",
                                 event="shareddb.id_recovered",
                                 old_id=stored_id,
@@ -1605,6 +1813,15 @@ class SharedDatabase:
                         orphaned_count=deleted,
                         orphaned_ids=orphaned_ids[:10])  # Log first 10
             
+            stale_cache_ids = orphaned_ids + moved_ids
+            if stale_cache_ids and self._cache_tables_ready:
+                try:
+                    self.delete_cache_rows(stale_cache_ids)
+                except Exception as e:
+                    log.warning("Could not remove stale cache rows",
+                                event="shareddb.cache_cleanup_error",
+                                error=str(e), count=len(stale_cache_ids))
+
             orphaned_count = len(orphaned_ids)
             
             log.info("ID validation complete",
@@ -1620,13 +1837,17 @@ class SharedDatabase:
         Clear all EasyTV sync data from the database.
         
         Used for troubleshooting or when user wants to fully reset.
-        Resets global_rev to 0 and removes all show tracking.
+        Resets global_rev to 0 and removes all show tracking and the
+        shared analysis caches.
         """
         conn = self._write_connection()
         cursor = conn.cursor()
         
         try:
             cursor.execute(f"DELETE FROM {self._table('show_tracking')}")
+            if self._cache_tables_ready:
+                for table in _CACHE_COLUMNS:
+                    cursor.execute(f"DELETE FROM {self._table(table)}")
             cursor.execute(f"""
                 UPDATE {self._table('sync_metadata')} 
                 SET int_value = 0 

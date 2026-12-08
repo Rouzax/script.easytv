@@ -118,15 +118,15 @@ from resources.lib.constants import (
     TARGET_DETECTION_MAX_TICKS,
     TARGET_DETECTION_SLEEP_MS,
 )
+from resources.lib.data.cache_store import load_analysis_caches, save_analysis_caches
 from resources.lib.data.duration_cache import (
     build_updated_cache,
     calculate_median_duration,
     get_shows_needing_calculation,
-    load_duration_cache,
-    save_duration_cache,
 )
 from resources.lib.data.queries import (
     build_all_episodes_no_streamdetails_query,
+    build_all_show_ids_query,
     build_episode_prompt_info_query,
     build_show_episodes_query,
     build_show_episodes_with_streamdetails_query,
@@ -144,6 +144,7 @@ from resources.lib.data.shows import (
 )
 from resources.lib.data.smart_playlists import (
     delete_easytv_playlists,
+    discard_playlist_batch,
     flush_playlist_batch,
     is_batch_mode,
     load_playlist_format_version,
@@ -163,8 +164,6 @@ from resources.lib.data.streamdetails_cache import (
     extract_episode_streamdetails,
     get_episode_duration,
     get_shows_needing_streamdetails,
-    load_streamdetails_cache,
-    save_streamdetails_cache,
 )
 from resources.lib.service.episode_tracker import (
     PROP_DURATION,
@@ -1492,7 +1491,179 @@ class ServiceDaemon:
             
             self._log.debug("TV shows retrieved", count=len(self._all_shows_list))
     
+    def _update_analysis_caches(
+        self,
+        episodes_by_show: Dict[int, List[Dict[str, Any]]],
+        timer: Any,
+    ) -> None:
+        """
+        Publish per-show durations and per-episode runtimes from the caches.
+
+        Only shows whose episode count changed (or that have no data yet)
+        are queried for stream details; the cache store decides whether the
+        caches come from the shared database or the local JSON files.
+        """
+        db = (cast(SharedDatabaseStorage, get_storage()).db
+              if is_shared_storage() else None)
+        loaded = load_analysis_caches(db)
+        duration_cache = loaded.duration
+
+        # Count episodes per show
+        current_episode_counts: Dict[int, int] = {
+            show_id: len(eps) for show_id, eps in episodes_by_show.items()
+        }
+
+        # Extract show titles from first episode of each show (for cache readability)
+        show_titles: Dict[int, str] = {
+            show_id: eps[0].get('showtitle', '')
+            for show_id, eps in episodes_by_show.items()
+            if eps
+        }
+
+        # Determine which shows need recalculation/requery
+        shows_needing_calc = get_shows_needing_calculation(
+            duration_cache, current_episode_counts, show_titles
+        )
+
+        sd_cache = loaded.streamdetails
+        episode_ids: Dict[int, Set[int]] = {
+            show_id: {ep['episodeid'] for ep in eps if 'episodeid' in ep}
+            for show_id, eps in episodes_by_show.items()
+        }
+        shows_needing_sd = get_shows_needing_streamdetails(
+            sd_cache, current_episode_counts, episode_ids
+        )
+        shows_to_query = shows_needing_calc | shows_needing_sd
+
+        if timer is not None:
+            timer.mark("cache_compare")
+
+        # Query streamdetails for shows that either cache needs
+        new_durations: Dict[int, int] = {}
+        new_streamdetails: Dict[int, Dict[int, Dict[str, Any]]] = {}
+        if shows_to_query:
+            for show_id in shows_to_query:
+                service_heartbeat()
+                ep_result = json_query(
+                    build_show_episodes_with_streamdetails_query(show_id),
+                    True
+                )
+                episodes_with_stream = ep_result.get('episodes', [])
+                if show_id in shows_needing_calc:
+                    median = calculate_median_duration(episodes_with_stream)
+                    new_durations[show_id] = median
+                new_streamdetails[show_id] = extract_episode_streamdetails(
+                    episodes_with_stream
+                )
+
+            self._log.debug(
+                "Streamdetails queries complete",
+                shows_queried=len(shows_to_query),
+                duration_recalculated=len(new_durations),
+                streamdetails_extracted=len(new_streamdetails)
+            )
+
+        if timer is not None:
+            timer.mark("streamdetails_query")
+
+        # Build updated cache (merges old + new, prunes removed shows)
+        updated_cache = build_updated_cache(
+            duration_cache, current_episode_counts, new_durations, show_titles
+        )
+
+        # Write all durations to window properties
+        cached_shows = updated_cache.get('shows', {})
+        for show_id in current_episode_counts.keys():
+            show_id_str = str(show_id)
+            if show_id_str in cached_shows:
+                duration = cached_shows[show_id_str].get('median_seconds', 0)
+            elif show_id in new_durations:
+                # Show calculated but not cached (median was 0)
+                duration = new_durations[show_id]
+            else:
+                duration = 0
+            prop_key = f"EasyTV.{show_id}.{PROP_DURATION}"
+            self._window.setProperty(prop_key, str(duration))
+
+        self._log.debug(
+            "Duration cache updated",
+            total_shows=len(current_episode_counts),
+            cached_shows=len(cached_shows),
+            shows_recalculated=len(new_durations)
+        )
+
+        if timer is not None:
+            timer.mark("duration_save")
+
+        # Build and save streamdetails cache (per-episode stream info)
+        updated_sd_cache = build_updated_streamdetails_cache(
+            sd_cache, current_episode_counts, new_streamdetails
+        )
+
+        # Set per-episode runtime window properties
+        ep_runtime_set = 0
+        for show_id in current_episode_counts.keys():
+            ep_id_str = self._window.getProperty(
+                f"EasyTV.{show_id}.EpisodeID"
+            )
+            if ep_id_str:
+                try:
+                    duration = get_episode_duration(
+                        updated_sd_cache, show_id, int(ep_id_str)
+                    )
+                except (ValueError, TypeError):
+                    continue
+                if duration:
+                    self._window.setProperty(
+                        f"EasyTV.{show_id}.{PROP_EP_RUNTIME}",
+                        str(duration)
+                    )
+                    ep_runtime_set += 1
+
+        if timer is not None:
+            timer.mark("streamdetails_apply")
+
+        save_analysis_caches(
+            db, loaded,
+            duration=updated_cache, duration_changed=set(new_durations),
+            streamdetails=updated_sd_cache,
+            streamdetails_changed=set(new_streamdetails),
+        )
+
+        sd_ep_count = sum(
+            len(s.get('episodes', {}))
+            for s in updated_sd_cache.get('shows', {}).values()
+        )
+        self._log.debug(
+            "Streamdetails cache updated",
+            total_shows=len(current_episode_counts),
+            episodes_cached=sd_ep_count,
+            shows_requeried=len(new_streamdetails),
+            ep_runtime_set=ep_runtime_set
+        )
+
+        if timer is not None:
+            timer.mark("streamdetails_save")
+
     def refresh_show_episodes(
+        self,
+        showids: Optional[Union[List[int], int]] = None,
+        bulk: bool = False,
+    ) -> None:
+        """
+        Refresh next episodes; see ``_refresh_show_episodes``.
+
+        A bulk refresh that fails part-way leaves its playlist batch
+        unwritten: a flush rebuilds every playlist from the shows collected
+        so far, so writing a partial batch would drop shows from them.
+        """
+        try:
+            self._refresh_show_episodes(showids=showids, bulk=bulk)
+        finally:
+            if bulk and is_batch_mode():
+                discard_playlist_batch()
+
+    def _refresh_show_episodes(
         self,
         showids: Optional[Union[List[int], int]] = None,
         bulk: bool = False,
@@ -1840,143 +2011,9 @@ class ServiceDaemon:
             if timer is not None:
                 timer.mark("processing")
             
-            # Cache episode duration for each show (bulk mode only)
-            # Uses persistent cache to avoid querying streamdetails for every show
+            # Episode durations and stream details (bulk mode only)
             if bulk and episodes_by_show:
-                # Load existing cache
-                duration_cache = load_duration_cache()
-                
-                # Count episodes per show
-                current_episode_counts: Dict[int, int] = {
-                    show_id: len(eps) for show_id, eps in episodes_by_show.items()
-                }
-                
-                # Extract show titles from first episode of each show (for cache readability)
-                show_titles: Dict[int, str] = {
-                    show_id: eps[0].get('showtitle', '')
-                    for show_id, eps in episodes_by_show.items()
-                    if eps
-                }
-                
-                # Determine which shows need recalculation/requery
-                shows_needing_calc = get_shows_needing_calculation(
-                    duration_cache, current_episode_counts
-                )
-
-                sd_cache = load_streamdetails_cache()
-                shows_needing_sd = get_shows_needing_streamdetails(
-                    sd_cache, current_episode_counts
-                )
-                shows_to_query = shows_needing_calc | shows_needing_sd
-
-                if timer is not None:
-                    timer.mark("cache_compare")
-
-                # Query streamdetails for shows that either cache needs
-                new_durations: Dict[int, int] = {}
-                new_streamdetails: Dict[int, Dict[int, Dict[str, Any]]] = {}
-                if shows_to_query:
-                    for show_id in shows_to_query:
-                        service_heartbeat()
-                        ep_result = json_query(
-                            build_show_episodes_with_streamdetails_query(show_id),
-                            True
-                        )
-                        episodes_with_stream = ep_result.get('episodes', [])
-                        if show_id in shows_needing_calc:
-                            median = calculate_median_duration(episodes_with_stream)
-                            new_durations[show_id] = median
-                        new_streamdetails[show_id] = extract_episode_streamdetails(
-                            episodes_with_stream
-                        )
-
-                    self._log.debug(
-                        "Streamdetails queries complete",
-                        shows_queried=len(shows_to_query),
-                        duration_recalculated=len(new_durations),
-                        streamdetails_extracted=len(new_streamdetails)
-                    )
-
-                if timer is not None:
-                    timer.mark("streamdetails_query")
-                
-                # Build updated cache (merges old + new, prunes removed shows)
-                updated_cache = build_updated_cache(
-                    duration_cache, current_episode_counts, new_durations, show_titles
-                )
-                
-                # Write all durations to window properties
-                cached_shows = updated_cache.get('shows', {})
-                for show_id in current_episode_counts.keys():
-                    show_id_str = str(show_id)
-                    if show_id_str in cached_shows:
-                        duration = cached_shows[show_id_str].get('median_seconds', 0)
-                    elif show_id in new_durations:
-                        # Show calculated but not cached (median was 0)
-                        duration = new_durations[show_id]
-                    else:
-                        duration = 0
-                    prop_key = f"EasyTV.{show_id}.{PROP_DURATION}"
-                    self._window.setProperty(prop_key, str(duration))
-                
-                if new_durations:
-                    save_duration_cache(updated_cache)
-                
-                self._log.debug(
-                    "Duration cache updated",
-                    total_shows=len(current_episode_counts),
-                    cached_shows=len(cached_shows),
-                    shows_recalculated=len(new_durations)
-                )
-                
-                if timer is not None:
-                    timer.mark("duration_save")
-
-                # Build and save streamdetails cache (per-episode stream info)
-                updated_sd_cache = build_updated_streamdetails_cache(
-                    sd_cache, current_episode_counts, new_streamdetails
-                )
-
-                # Set per-episode runtime window properties
-                ep_runtime_set = 0
-                for show_id in current_episode_counts.keys():
-                    ep_id_str = self._window.getProperty(
-                        f"EasyTV.{show_id}.EpisodeID"
-                    )
-                    if ep_id_str:
-                        try:
-                            duration = get_episode_duration(
-                                updated_sd_cache, show_id, int(ep_id_str)
-                            )
-                        except (ValueError, TypeError):
-                            continue
-                        if duration:
-                            self._window.setProperty(
-                                f"EasyTV.{show_id}.{PROP_EP_RUNTIME}",
-                                str(duration)
-                            )
-                            ep_runtime_set += 1
-
-                if timer is not None:
-                    timer.mark("streamdetails_apply")
-
-                if new_streamdetails:
-                    save_streamdetails_cache(updated_sd_cache)
-
-                sd_ep_count = sum(
-                    len(s.get('episodes', {}))
-                    for s in updated_sd_cache.get('shows', {}).values()
-                )
-                self._log.debug(
-                    "Streamdetails cache updated",
-                    total_shows=len(current_episode_counts),
-                    episodes_cached=sd_ep_count,
-                    shows_requeried=len(new_streamdetails),
-                    ep_runtime_set=ep_runtime_set
-                )
-
-                if timer is not None:
-                    timer.mark("streamdetails_save")
+                self._update_analysis_caches(episodes_by_show, timer)
 
             # Flush batched playlist writes
             if bulk and (self._settings.playlist_export_episodes or 
@@ -2257,6 +2294,7 @@ class ServiceDaemon:
         else:
             # Database has existing data - validate IDs against current library
             self._validate_storage_ids(storage)
+            self._prune_shared_cache_rows(storage)
 
         # Seed the change-detection watermark so the first post-startup sync
         # only consumes rows written after now (local state is current after
@@ -2367,6 +2405,26 @@ class ServiceDaemon:
                 event="storage.migration_skipped"
             )
     
+    def _prune_shared_cache_rows(self, storage: SharedDatabaseStorage) -> None:
+        """
+        Remove shared analysis rows of shows that are no longer in the library.
+
+        Uses every show id in the library, not only shows with unwatched
+        episodes: a fully watched show keeps its rows. Tracking-based orphan
+        cleanup cannot do this, because a finished show has no tracking row.
+        A failed or empty library query removes nothing.
+        """
+        result = json_query(build_all_show_ids_query(), True)
+        library_ids = {show['tvshowid'] for show in result.get('tvshows', [])
+                       if 'tvshowid' in show}
+        if not library_ids:
+            return
+        try:
+            storage.db.delete_cache_rows_not_in(library_ids)
+        except Exception as e:
+            self._log.warning("Could not remove analysis rows of removed shows",
+                              event="storage.cache_prune_error", error=str(e))
+
     def _validate_storage_ids(self, storage: SharedDatabaseStorage) -> None:
         """
         Validate stored show IDs against current Kodi library.

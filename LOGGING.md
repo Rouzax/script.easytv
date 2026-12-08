@@ -343,6 +343,8 @@ Database connection and operations.
 | `shareddb.clear` | INFO | All sync data cleared |
 | `shareddb.clear_error` | ERROR | Failed to clear sync data |
 | `shareddb.batch_release_error` | WARNING | A full refresh whose writes all clashed could not end its transaction; another instance writing those shows may wait. Field: `error` |
+| `shareddb.cache_tables_error` | WARNING | The shared episode-analysis tables could not be created; local caches are used. Field: `error` |
+| `shareddb.cache_cleanup_error` | WARNING | Shared analysis rows of removed or moved shows could not be deleted; the library check at the next start removes them. Fields: `count`, `error` |
 | `shareddb.write_conflict` | DEBUG | A full refresh left a show's row alone because another instance wrote it since the refresh read it. Field: `show_id` |
 
 ### storage Events (Logger: 'storage')
@@ -360,6 +362,7 @@ Storage abstraction layer.
 | `storage.refresh_summary` | DEBUG | Branch counts for one bounded refresh |
 | `storage.resume_refresh_failed` | WARNING | Resume query failed, stale progress kept |
 | `storage.picks_read_error` | WARNING | The shared rows could not be read for the random-order keep-pick check; this refresh keeps each box's local pick and writes no random-order pick to the shared DB. Fields: `error`, `count` |
+| `storage.cache_prune_error` | WARNING | Logger 'daemon'. Shared episode-analysis rows of shows no longer in the library could not be removed at startup; they are tried again at the next start. Field: `error` |
 
 `get_ondeck_bulk(refresh_display=True)` decides per show whether to query
 Kodi. That decision is what determines whether a peer picks up a resume
@@ -378,6 +381,20 @@ Only the refreshing branches emit a per-show `storage.refresh_show` line;
 200-show browse stays at one line. A show that repeatedly reports
 `skipped_synced` while its progress looks stale means `updated_at` is not
 advancing on the writing instance.
+
+### cache Events (Logger: 'data')
+
+Episode-analysis caches (durations and stream details), stored in the shared database when sync is on.
+
+| Event | Level | Description |
+|-------|-------|-------------|
+| `cache.seed` | INFO | Shows the shared caches lacked were added from this device's local caches. Fields: `duration`, `streamdetails` |
+| `cache.rows_invalid` | WARNING | Shared cache rows or episodes failed validation and were dropped; those shows are analysed again. Fields: `duration_rows`, `streamdetails_rows`, `episodes` |
+| `cache.shared_load_error` | WARNING | Shared caches could not be read; the local caches are used for this refresh. Field: `error` |
+| `cache.shared_save` | DEBUG | Re-analysed shows written to a shared cache. Fields: `table`, `shows` |
+| `cache.shared_save_error` | WARNING | Writing re-analysed shows to a shared cache failed; the local copy is still saved. Fields: `table`, `shows`, `error` |
+
+`playlist.batch_discarded` (WARNING, Logger: 'data') is logged when a full refresh fails part-way: the smart playlist files keep their previous content instead of being rebuilt from part of the library.
 
 ### sync Events
 
