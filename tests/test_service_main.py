@@ -44,6 +44,11 @@ def _run_main_with(monkeypatch, daemon_cls):
 
     home = _Home()
     monkeypatch.setattr(service_main.xbmcgui, "Window", lambda _id: home)
+    # The stubs' Addon reports an empty version, which main() rejects before
+    # it creates the daemon.
+    addon = MagicMock()
+    addon.getAddonInfo.side_effect = lambda key: "1.12.0" if key == "version" else ""
+    monkeypatch.setattr(service_main.xbmcaddon, "Addon", lambda *a: addon)
     monkeypatch.setattr(service_main, "ServiceDaemon", daemon_cls)
     log = MagicMock()
     monkeypatch.setattr(service_main, "get_logger", lambda _name: log)
@@ -94,3 +99,80 @@ def test_a_crash_in_the_loop_clears_the_running_status(monkeypatch):
 
     status, _log = _run_main_with(monkeypatch, _Daemon)
     assert status == ""
+
+
+# Loading the database library (pymysql and its ssl import) takes seconds on a
+# low-power box while Kodi itself is still starting. Loaded on a thread from
+# the moment the service starts, it overlaps the settings reads instead of
+# delaying the first refresh.
+
+def _run_main_recording(monkeypatch, sync_on):
+    """Whether the library load had started when the daemon was created."""
+    import threading
+
+    from resources.lib.service import main as service_main
+
+    loading = threading.Event()
+    seen = {}
+
+    class _Daemon:
+        def __init__(self, addon, logger):
+            # Runs on its own thread: wait briefly instead of racing it.
+            seen["loading"] = loading.wait(2.0)
+
+        def load_initial_settings(self):
+            pass
+
+        def initialize(self):
+            pass
+
+        def run(self):
+            pass
+
+    monkeypatch.setattr(service_main, "get_bool_setting",
+                        lambda setting_id: sync_on)
+    monkeypatch.setattr(service_main, "_import_shared_db",
+                        lambda log: loading.set())
+    _run_main_with(monkeypatch, _Daemon)
+    return seen["loading"]
+
+
+def test_the_database_library_loads_while_the_daemon_reads_settings(monkeypatch):
+    assert _run_main_recording(monkeypatch, sync_on=True) is True
+
+
+def test_without_sync_the_database_library_is_not_loaded(monkeypatch):
+    import threading
+
+    from resources.lib.service import main as service_main
+
+    started = []
+    monkeypatch.setattr(service_main.threading, "Thread",
+                        lambda *a, **k: started.append(k) or threading.Thread())
+    monkeypatch.setattr(service_main, "get_bool_setting", lambda setting_id: False)
+    service_main._start_shared_db_warmup(None)
+    assert started == []
+
+
+def test_a_failed_library_load_is_only_logged(monkeypatch):
+    import sys
+    from unittest.mock import MagicMock
+
+    from resources.lib.service import main as service_main
+
+    monkeypatch.setitem(sys.modules, "resources.lib.data.shared_db", None)
+    log = MagicMock()
+    service_main._import_shared_db(log)
+    assert log.debug.call_args.kwargs["event"] == "service.db_warmup_failed"
+
+
+def test_a_library_load_reports_its_duration(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from resources.lib.service import main as service_main
+
+    log = MagicMock()
+    service_main._import_shared_db(log)
+    kwargs = log.debug.call_args.kwargs
+    assert kwargs["event"] == "service.db_warmup"
+    assert kwargs["duration_ms"] >= 0
