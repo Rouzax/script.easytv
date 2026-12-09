@@ -2,6 +2,8 @@
 
 Common issues, solutions, and frequently asked questions about EasyTV.
 
+> **Reading this on the TV?** The first entry in EasyTV's settings, **Manual and help**, shows a QR code that opens this manual on your phone.
+
 ---
 
 ## Common Issues

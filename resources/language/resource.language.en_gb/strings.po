@@ -1629,3 +1629,19 @@ msgstr ""
 msgctxt "#32817"
 msgid "Settings synced from other devices: %d changed"
 msgstr ""
+
+msgctxt "#32818"
+msgid "Manual and help"
+msgstr ""
+
+msgctxt "#32819"
+msgid "Shows a QR code and the address of the EasyTV manual, to open on your phone or computer."
+msgstr ""
+
+msgctxt "#32820"
+msgid "EasyTV manual"
+msgstr ""
+
+msgctxt "#32821"
+msgid "Scan the code with your phone, or open this address:"
+msgstr ""

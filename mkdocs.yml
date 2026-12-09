@@ -80,6 +80,7 @@ markdown_extensions:
 exclude_docs: |
   plans/
   smart-playlists/
+  art/
 
 nav:
   - Home: index.md

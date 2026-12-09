@@ -6,6 +6,18 @@
 		<!-- Category 1: EasyTV (main) - The fundamental choice             -->
 		<!-- ============================================================== -->
 		<category id="main" label="32540" help="32574">
+			<!-- First, and an action rather than a spinner, so the dialog opens on
+			     it and Left reaches the category list in one press. -->
+			<group id="help">
+				<setting id="manual" type="action" label="32818" help="32819">
+					<level>0</level>
+					<data>RunScript(script.easytv,manual)</data>
+					<control type="button" format="action">
+						<close>true</close>
+					</control>
+				</setting>
+			</group>
+
 			<group id="launch" label="32551">
 				<setting id="primary_function" type="integer" label="32500" help="32400">
 					<level>0</level>
