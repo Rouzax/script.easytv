@@ -397,6 +397,13 @@ Episode-analysis caches (durations and stream details), stored in the shared dat
 
 `playlist.batch_discarded` (WARNING, Logger: 'data') is logged when a full refresh fails part-way: the smart playlist files keep their previous content instead of being rebuilt from part of the library.
 
+### service Events for Multi-Instance Sync (Logger: 'service')
+
+| Event | Level | Description |
+|-------|-------|-------------|
+| `service.db_warmup` | DEBUG | The database library loaded on a background thread started with the service, so settings sync does not wait for it at startup. Field: `duration_ms` |
+| `service.db_warmup_failed` | DEBUG | That background load failed; settings sync and storage load it again and report the cause. Field: `error` |
+
 ### sync Events
 
 Multi-instance show synchronization and data management.
