@@ -1939,12 +1939,18 @@ class ServiceDaemon:
             # Timing instrumentation for processing breakdown
             _proc_shows_iterated = 0
             _proc_shows_with_eps = 0
-            _proc_cache_time_ms = 0
-            _proc_logic_time_ms = 0
+            _proc_shows_unchanged = 0
+            # Summed in seconds: each show takes well under a millisecond on
+            # an idle box, so per-show whole milliseconds would add up to 0.
+            _proc_cache_time = 0.0
+            _proc_logic_time = 0.0
             
             # Batch database writes during bulk refresh
             storage = get_storage()
-            batch_ctx = storage.batch_write(show_lw) if bulk else contextlib.nullcontext()
+            # The loop below writes every show's window properties, so the
+            # preload only reads the rows.
+            batch_ctx = (storage.batch_write(show_lw, update_window=False)
+                         if bulk else contextlib.nullcontext())
             
             with batch_ctx:
                 # Kodi's episodes are read after the batch read the shared
@@ -2125,11 +2131,11 @@ class ServiceDaemon:
                     ] if offdeck_eps else []
                     
                     # Track logic time (everything before cache)
-                    _proc_logic_time_ms += int((time.perf_counter() - _logic_start) * 1000)
+                    _proc_logic_time += time.perf_counter() - _logic_start
                     
                     # Cache episode data in window properties
                     _cache_start = time.perf_counter()
-                    self._episode_tracker.cache_next_episode(
+                    written = self._episode_tracker.cache_next_episode(
                         cast(int, on_deck_epid), my_showid,
                         on_deck_list, off_deck_list,
                         count_uweps, count_weps,
@@ -2138,7 +2144,9 @@ class ServiceDaemon:
                         ep_data=selected_ep_data,
                         write_through=write_random_through or not is_random_show,
                     )
-                    _proc_cache_time_ms += int((time.perf_counter() - _cache_start) * 1000)
+                    _proc_cache_time += time.perf_counter() - _cache_start
+                    if written is False:
+                        _proc_shows_unchanged += 1
                     
                     # Add to tracked shows
                     if my_showid not in self._state.shows_with_next_episodes:
@@ -2184,8 +2192,9 @@ class ServiceDaemon:
                     "Processing loop breakdown",
                     shows_iterated=_proc_shows_iterated,
                     shows_with_episodes=_proc_shows_with_eps,
-                    logic_ms=_proc_logic_time_ms,
-                    cache_ms=_proc_cache_time_ms
+                    shows_unchanged=_proc_shows_unchanged,
+                    logic_ms=round(_proc_logic_time * 1000, 1),
+                    cache_ms=round(_proc_cache_time * 1000, 1)
                 )
             
             # Mark end of main processing loop (for bulk timing breakdown)

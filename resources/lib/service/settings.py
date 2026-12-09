@@ -371,7 +371,8 @@ def validate_show_selections(
 
 # Type alias for callback functions used by load_settings
 RandomOrderCallback = Callable[[int], None]
-StoreNextEpCallback = Callable[[int, int, List, List, int, int], None]
+# The result is ignored; object accepts callbacks that return a value.
+StoreNextEpCallback = Callable[[int, int, List, List, int, int], object]
 RemoveShowCallback = Callable[[int], None]
 UpdatePlaylistCallback = Callable[[int], None]
 

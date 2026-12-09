@@ -525,6 +525,13 @@ SETTINGS_DEFERRED_WARN_AFTER = 5
 # Prefix of the per-show window properties (EasyTV.<show_id>.<name>)
 PROPERTY_PREFIX = "EasyTV"
 
+# Per-show property holding a fingerprint of the episode values the service
+# last wrote for that show. A refresh whose values match it skips the writes:
+# each property write waits on Kodi's GUI lock, which makes rewriting every
+# show slow on a busy box. Anything else that writes those values must clear
+# it, so the next refresh writes them again.
+PROP_WRITE_SIGNATURE = "WriteSig"
+
 # =============================================================================
 # Streamdetails Cache
 # =============================================================================
