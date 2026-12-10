@@ -650,8 +650,9 @@ class PlaybackMonitor(xbmc.Player):
                             continuation_default_action
                         )
 
-        # If no episode was being tracked (e.g., movie playback), we're done
-        if ended_showid is False:
+        # No episode was tracked (a movie), or no prompt was prepared: prompts
+        # are off, a random-order show, or the show's last episode.
+        if ended_showid is False or not ended_prompt_info:
             self._set_nextprompt_info({})
             return
 
