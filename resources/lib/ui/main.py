@@ -93,16 +93,9 @@ def _get_population(filter_enabled, populate_by, playlist_source,
 
 
 def _get_skin_setting(addon):
-    """Get skin style setting, handling legacy values."""
-    view_style = addon.getSetting('view_style')
-    if view_style == 'true':
-        addon.setSetting('view_style', '1')
-        return 1
-    if view_style in ('false', '32073'):
-        addon.setSetting('view_style', '1')
-        return 0
+    """The episode list's view style; the first one when it cannot be read."""
     try:
-        return int(view_style)
+        return int(addon.getSetting('view_style'))
     except (ValueError, TypeError):
         return 0
 

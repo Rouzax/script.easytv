@@ -59,8 +59,10 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Dict,
+    FrozenSet,
     Generator,
     List,
+    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -83,6 +85,7 @@ from resources.lib.constants import (
     SHARED_DB_CONNECT_TIMEOUT_S,
     SHARED_DB_IO_TIMEOUT_S,
 )
+from resources.lib.data.settings_sync import GROUPS
 from resources.lib.utils import get_logger, log_timing
 
 # MySQL error codes for a refused privilege: database access denied (1044),
@@ -107,6 +110,25 @@ _CACHE_COLUMNS: Dict[str, Tuple[str, ...]] = {
 }
 
 log = get_logger('shareddb')
+
+MAX_DEVICE_NAME_CHARS = 64
+_DEFAULT_DEVICE_NAME = 'Kodi'
+
+
+class Device(NamedTuple):
+    """One box that uses this shared database, safe to show to the user."""
+    box_id: str
+    name: str
+    groups: FrozenSet[str]
+
+
+def _device_name(fingerprint: Any) -> str:
+    """The Kodi device name in a stored fingerprint (``'<name>|<MAC>'``), cleaned."""
+    name = str(fingerprint or '').rsplit('|', 1)[0]
+    # isprintable() is False for control characters and lone surrogates,
+    # which crash Kodi's string API.
+    name = ''.join(c for c in name if c.isprintable()).strip()
+    return name[:MAX_DEVICE_NAME_CHARS] or _DEFAULT_DEVICE_NAME
 
 # Window for storing sync revision
 WINDOW = xbmcgui.Window(KODI_HOME_WINDOW_ID)
@@ -907,6 +929,13 @@ class SharedDatabase:
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """)
             cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS {self._table('sync_box_groups')} (
+                    box_id   CHAR(36) NOT NULL,
+                    group_id VARCHAR(32) NOT NULL,
+                    PRIMARY KEY (box_id, group_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """)
+            cursor.execute(f"""
                 INSERT IGNORE INTO {self._table('sync_metadata')}
                 (key_name, int_value) VALUES ('settings_rev', 0)
             """)
@@ -1122,6 +1151,58 @@ class SharedDatabase:
             raise
         finally:
             cursor.close()
+
+    def set_box_groups(self, box_id: str, groups: Sequence[str]) -> None:
+        """Record which setting groups this box shares. Errors propagate."""
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            table = self._table('sync_box_groups')
+            cursor.execute(f"DELETE FROM {table} WHERE box_id = %s", (box_id,))
+            for group in groups:
+                cursor.execute(
+                    f"INSERT INTO {table} (box_id, group_id) VALUES (%s, %s)", (box_id, group))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
+    def get_devices(self, active_days: int = 30) -> List[Device]:
+        """
+        The boxes seen in the last ``active_days`` days, with their groups.
+
+        Names come from other boxes, so they are cleaned; equal names are
+        numbered in box id order. Unknown groups are left out. Errors
+        propagate.
+        """
+        conn = self._get_connection()
+        conn.commit()
+        cursor = conn.cursor()
+        try:
+            cursor.execute(
+                f"SELECT b.box_id, b.fingerprint, g.group_id FROM {self._table('sync_boxes')} b"
+                f" LEFT JOIN {self._table('sync_box_groups')} g ON g.box_id = b.box_id"
+                " WHERE b.last_seen > CURRENT_TIMESTAMP(3) - INTERVAL %s DAY"
+                " ORDER BY b.box_id", (active_days,))
+            rows = cursor.fetchall()
+        finally:
+            cursor.close()
+        names: Dict[str, str] = {}
+        groups: Dict[str, Set[str]] = {}
+        for box_id, fingerprint, group in rows:
+            names[box_id] = _device_name(fingerprint)
+            groups.setdefault(box_id, set())
+            if group in GROUPS:
+                groups[box_id].add(group)
+        seen: Dict[str, int] = {}
+        devices: List[Device] = []
+        for box_id, name in names.items():
+            seen[name] = seen.get(name, 0) + 1
+            shown = name if seen[name] == 1 else f"{name} ({seen[name]})"
+            devices.append(Device(str(box_id), shown, frozenset(groups[box_id])))
+        return devices
 
     def _cache_table(self, table: str) -> str:
         # Table names go into SQL text, so only the two cache tables pass.
@@ -2116,6 +2197,7 @@ class SharedDatabase:
                 # revision that went back would hide later writes.
                 cursor.execute(f"DELETE FROM {self._table('shared_settings')}")
                 cursor.execute(f"DELETE FROM {self._table('sync_boxes')}")
+                cursor.execute(f"DELETE FROM {self._table('sync_box_groups')}")
                 cursor.execute(f"""
                     INSERT INTO {self._table('sync_metadata')} (key_name, str_value)
                     VALUES ('epoch', %s) ON DUPLICATE KEY UPDATE str_value = VALUES(str_value)

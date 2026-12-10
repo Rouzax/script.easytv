@@ -569,6 +569,9 @@ PROP_FORCE_SYNC = "EasyTV.force_sync"
 # Setting IDs
 # =============================================================================
 SETTING_THEME = "theme"
+# Theme the developer preview tool shows instead of the chosen one. A property,
+# so the preview never writes the setting, which sync would send to other devices.
+PROP_THEME_PREVIEW = "EasyTV.ThemePreview"
 SETTING_MULTI_INSTANCE_SYNC = "multi_instance_sync"
 
 # =============================================================================

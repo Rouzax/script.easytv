@@ -23,7 +23,7 @@ from typing import Mapping, Optional
 import xbmcaddon
 import xbmcgui
 
-from resources.lib.constants import SETTING_THEME, THEME_COLORS
+from resources.lib.constants import PROP_THEME_PREVIEW, SETTING_THEME, THEME_COLORS
 
 HOME_WINDOW_ID = 10000
 
@@ -42,6 +42,21 @@ def publish_colors(colors: Mapping[str, str]) -> None:
         home.setProperty(prop, value)
 
 
+def theme_index(addon: xbmcaddon.Addon) -> str:
+    """The THEME_COLORS key to show: the preview tool's, else the add-on's setting."""
+    preview = xbmcgui.Window(HOME_WINDOW_ID).getProperty(PROP_THEME_PREVIEW)
+    if preview in THEME_COLORS:
+        return preview
+    theme = addon.getSetting(SETTING_THEME)
+    return theme if theme in THEME_COLORS else '0'
+
+
+def theme_colors(addon_id: Optional[str] = None) -> Mapping[str, str]:
+    """The palette of an add-on's theme (None means the calling add-on)."""
+    addon = xbmcaddon.Addon(addon_id) if addon_id else xbmcaddon.Addon()
+    return THEME_COLORS[theme_index(addon)]
+
+
 def publish_theme(addon_id: Optional[str] = None) -> None:
     """Publish the theme chosen in an add-on's settings before a window opens.
 
@@ -49,6 +64,4 @@ def publish_theme(addon_id: Optional[str] = None) -> None:
     window publishes again before it opens, with the theme of the add-on it
     belongs to (``addon_id``; None means the calling add-on).
     """
-    addon = xbmcaddon.Addon(addon_id) if addon_id else xbmcaddon.Addon()
-    theme = addon.getSetting(SETTING_THEME) or '0'
-    publish_colors(THEME_COLORS.get(theme, THEME_COLORS['0']))
+    publish_colors(theme_colors(addon_id))

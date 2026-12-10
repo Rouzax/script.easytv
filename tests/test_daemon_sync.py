@@ -8,6 +8,7 @@ from resources.lib.constants import (
     PROP_SYNC_PENDING_SHOWS,
     SYNC_CHECK_INTERVAL_TICKS,
 )
+from resources.lib.data.settings_sync import SYNCED_IDS
 from resources.lib.data.storage import SharedDatabaseStorage, SyncResult
 
 # ── Helpers ─────────────────────────────────────────────────────────────
@@ -891,8 +892,7 @@ class TestSettingsSyncWiring:
             d._on_settings_changed()
         component.start.assert_called_once()
         assert d._shared_settings is component
-        assert mock_load.call_args.kwargs['received_keys'] == {
-            'random_order_shows', 'include_positioned_specials'}
+        assert mock_load.call_args.kwargs['received_keys'] == SYNCED_IDS
         component.on_local_change.assert_not_called()
 
     @patch('resources.lib.service.daemon.reset_storage')

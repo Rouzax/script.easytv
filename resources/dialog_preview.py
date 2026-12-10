@@ -21,6 +21,9 @@ from typing import Any, Dict, List, Optional, Tuple, Union, cast
 import xbmcaddon
 import xbmcgui
 
+from resources.lib import ui
+from resources.lib.constants import PROP_THEME_PREVIEW
+
 dialog = xbmcgui.Dialog()
 
 # Resolved at init() time — overridable via Main(override_addon_id)
@@ -215,7 +218,7 @@ def preview_browse() -> None:
     _fetch_show_art(get_logger('browse'))
 
     addon = xbmcaddon.Addon(addon_id)
-    theme_index = int(addon.getSetting('theme') or '0')
+    theme_index = int(ui.theme_index(addon))
 
     skin_xml = get_skin_xml_file(choice)
     config = BrowseWindowConfig(skin=choice)
@@ -356,7 +359,6 @@ def Main(override_addon_id: Optional[str] = None) -> None:
     """
     global addon_id, addon_name, script_path, _notify_title
 
-    from resources.lib.utils import fresh_addon
 
     addon = xbmcaddon.Addon(override_addon_id) if override_addon_id else xbmcaddon.Addon()
     addon_id = addon.getAddonInfo('id')
@@ -369,17 +371,17 @@ def Main(override_addon_id: Optional[str] = None) -> None:
     script_path = ensure_generated(addon_id)
     _notify_title = "%s Preview" % addon_name
 
-    # Theme picker — temporarily override for the preview session
+    # Theme picker: overrides the theme for the preview session only
     theme_names = ["Golden Hour", "Ultraviolet", "Ember", "Nightfall"]
-    original_theme = addon.getSetting('theme') or '0'
-    current_name = theme_names[int(original_theme)] if original_theme.isdigit() and int(original_theme) < len(theme_names) else theme_names[0]
+    current_name = theme_names[int(ui.theme_index(addon))]
+    home = xbmcgui.Window(ui.HOME_WINDOW_ID)
 
     theme_options = ["Keep current (%s)" % current_name] + theme_names
     theme_choice = dialog.select("Theme Color", theme_options)  # type: ignore[arg-type]
     if theme_choice < 0:
         return
     if theme_choice > 0:
-        fresh_addon(override_addon_id).setSetting('theme', str(theme_choice - 1))
+        home.setProperty(PROP_THEME_PREVIEW, str(theme_choice - 1))
 
     try:
         options = [
@@ -414,6 +416,4 @@ def Main(override_addon_id: Optional[str] = None) -> None:
             for fn in previews:
                 fn()
     finally:
-        # Restore original theme
-        if theme_choice > 0:
-            fresh_addon(override_addon_id).setSetting('theme', original_theme)
+        home.clearProperty(PROP_THEME_PREVIEW)

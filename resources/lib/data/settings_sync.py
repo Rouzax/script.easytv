@@ -28,25 +28,112 @@ Logging:
 from __future__ import annotations
 
 import ast
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
+import json
+from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 if TYPE_CHECKING:
     import xbmcaddon
 
 TRACKING = 'tracking'
+LOOK = 'look'
+FILTER = 'filter'
+PLAYLIST = 'playlist'
+PROMPTS = 'prompts'
+GUIDED = 'guided'
 
-# The settings that decide which episode a box writes as next for a show:
-# two boxes that disagree on them overwrite each other's next episode.
 GROUPS: Dict[str, Tuple[str, ...]] = {
+    # The settings that decide which episode a box writes as next for a show:
+    # two boxes that disagree on them overwrite each other's next episode, so
+    # this group has no switch.
     TRACKING: ('random_order_shows', 'include_positioned_specials'),
+    LOOK: ('theme', 'view_style', 'sort_by', 'sort_reverse', 'limit_shows', 'window_length'),
+    FILTER: ('filter_enabled', 'populate_by', 'selection', 'premieres', 'season_premieres',
+             'duration_filter_enabled', 'duration_min', 'duration_max',
+             'excl_random_order_shows'),
+    PLAYLIST: ('playlist_content', 'length', 'multiple_shows', 'multiple_shows_uniform',
+               'episode_selection', 'unwatched_ratio', 'start_partials_tv',
+               'resume_partials_tv', 'start_partials_movies', 'resume_partials_movies',
+               'movie_selection', 'movies_random_start', 'movie_chance', 'notify'),
+    PROMPTS: ('nextprompt', 'promptduration', 'promptdefaultaction', 'nextprompt_in_playlist',
+              'previous_episode_check', 'skin_return', 'playlist_continuation',
+              'playlist_continuation_duration', 'playlist_continuation_default_action'),
+    GUIDED: ('guided_enabled', 'guided_ignore_genre_mode', 'guided_genre_mode',
+             'guided_length_mode', 'guided_era_mode', 'guided_rating_mode',
+             'guided_depth_mode', 'guided_preset_ignore_genres', 'guided_preset_genres',
+             'guided_preset_length', 'guided_preset_recency_years', 'guided_preset_rating',
+             'guided_preset_depth', 'guided_remember_answers', 'guided_show_counts'),
 }
 
-SHOW_DICT_KEYS = frozenset({'random_order_shows'})
-_BOOL_KEYS = frozenset({'include_positioned_specials'})
+# The hidden setting that says whether this device shares an optional group.
+GROUP_SWITCHES: Dict[str, str] = {
+    group: f'sync_group_{group}' for group in GROUPS if group != TRACKING}
+
+# strings.po ids of the names the user sees.
+GROUP_NAME_IDS: Dict[str, int] = {
+    TRACKING: 32822,
+    LOOK: 32823,
+    FILTER: 32824,
+    PLAYLIST: 32825,
+    PROMPTS: 32826,
+    GUIDED: 32827,
+}
+
+# Settings that belong to one device: file paths differ per device, launch
+# behaviour, logging and playlist export are chosen per device. Every setting
+# is either here or in one group; tests/test_synced_settings.py checks it.
+NEVER_SYNCED: FrozenSet[str] = frozenset({
+    'primary_function', 'startup', 'logging', 'multi_instance_sync',
+    'playlist_export_episodes', 'playlist_export_tvshows',
+    'smartplaylist_filter_enabled', 'playlist_source', 'playlist_file',
+    'user_playlist_path', 'movie_playlist_file', 'movie_user_playlist_path',
+    'first_run',
+})
+
+SHOW_DICT_KEYS = frozenset({'random_order_shows', 'selection'})
+GENRE_LIST_KEYS = frozenset({'guided_preset_genres', 'guided_preset_ignore_genres'})
+
+# Lowest and highest value of every synced number, as settings.xml allows.
+_INT_RANGES: Dict[str, Tuple[int, int]] = {
+    'theme': (0, 3),
+    'view_style': (0, 4),
+    'sort_by': (0, 6),
+    'window_length': (1, 30),
+    'populate_by': (0, 1),
+    'premieres': (0, 2),
+    'season_premieres': (0, 2),
+    'duration_min': (0, 120),
+    'duration_max': (0, 120),
+    'playlist_content': (0, 2),
+    'length': (1, 50),
+    'multiple_shows_uniform': (0, 1),
+    'episode_selection': (0, 2),
+    'unwatched_ratio': (0, 100),
+    'movie_selection': (0, 2),
+    'movie_chance': (0, 100),
+    'promptduration': (0, 60),
+    'promptdefaultaction': (0, 1),
+    'playlist_continuation_duration': (0, 60),
+    'playlist_continuation_default_action': (0, 1),
+    'guided_ignore_genre_mode': (0, 2),
+    'guided_genre_mode': (0, 2),
+    'guided_length_mode': (0, 2),
+    'guided_era_mode': (0, 2),
+    'guided_rating_mode': (0, 2),
+    'guided_depth_mode': (0, 2),
+    'guided_preset_length': (0, 3),
+    'guided_preset_recency_years': (0, 30),
+    'guided_preset_rating': (0, 2),
+    'guided_preset_depth': (0, 2),
+}
+
+SYNCED_IDS: FrozenSet[str] = frozenset(k for keys in GROUPS.values() for k in keys)
+_BOOL_KEYS = SYNCED_IDS - SHOW_DICT_KEYS - GENRE_LIST_KEYS - frozenset(_INT_RANGES)
 
 MAX_VALUE_CHARS = 2_000_000
 MAX_SHOW_ENTRIES = 5000
 MAX_TITLE_CHARS = 255
+MAX_GENRES = 200
+MAX_GENRE_CHARS = 64
 # Kodi stores show ids as a signed INT.
 MAX_SHOW_ID = 2**31 - 1
 
@@ -65,13 +152,13 @@ def _show_id(key: Any) -> Optional[int]:
     return None
 
 
-def _is_title(title: Any) -> bool:
-    # Kodi's string API crashes on lone surrogates, and titles are shown in
-    # a single-line setting, so control characters are refused too.
-    if not isinstance(title, str) or len(title) > MAX_TITLE_CHARS:
+def _is_line(text: Any, max_chars: int) -> bool:
+    # Kodi's string API crashes on lone surrogates, and these texts are shown
+    # in a single-line setting, so control characters are refused too.
+    if not isinstance(text, str) or len(text) > max_chars:
         return False
     return not any(ord(c) < 0x20 or ord(c) == 0x7f or 0xd800 <= ord(c) <= 0xdfff
-                   for c in title)
+                   for c in text)
 
 
 def _serialise(shows: Dict[str, str]) -> str:
@@ -93,10 +180,33 @@ def _checked_show_dict(raw: str) -> Optional[Dict[str, str]]:
     shows: Dict[str, str] = {}
     for key, title in parsed.items():
         show_id = _show_id(key)
-        if show_id is None or not _is_title(title):
+        if show_id is None or not _is_line(title, MAX_TITLE_CHARS):
             return None
         shows[str(show_id)] = title
     return shows
+
+
+def _checked_genres(raw: str) -> Optional[str]:
+    if raw in ('none', ''):
+        return 'none'
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(parsed, list) or len(parsed) > MAX_GENRES:
+        return None
+    if not all(genre and _is_line(genre, MAX_GENRE_CHARS) for genre in parsed):
+        return None
+    return json.dumps(parsed) if parsed else 'none'
+
+
+def _checked_int(raw: str, low: int, high: int) -> Optional[str]:
+    # Only the form Kodi itself stores; length first, because int() of a very
+    # long digit string raises.
+    if len(raw) > 4 or not (raw.isascii() and raw.isdigit()):
+        return None
+    value = int(raw)
+    return raw if str(value) == raw and low <= value <= high else None
 
 
 def validate_value(setting_id: str, raw: Any) -> Optional[str]:
@@ -105,7 +215,8 @@ def validate_value(setting_id: str, raw: Any) -> Optional[str]:
 
     None means the value must not be applied: an unknown setting, a value
     of the wrong type or shape, or one beyond the size limits. Show lists
-    come back re-serialised with string ids in ascending order.
+    come back re-serialised with string ids in ascending order, genre lists
+    as JSON or 'none'.
     """
     if not isinstance(raw, str) or len(raw) > MAX_VALUE_CHARS:
         return None
@@ -114,12 +225,28 @@ def validate_value(setting_id: str, raw: Any) -> Optional[str]:
     if setting_id in SHOW_DICT_KEYS:
         shows = _checked_show_dict(raw)
         return None if shows is None else _serialise(shows)
+    if setting_id in GENRE_LIST_KEYS:
+        return _checked_genres(raw)
+    if setting_id in _INT_RANGES:
+        return _checked_int(raw, *_INT_RANGES[setting_id])
     return None
+
+
+def active_groups(addon: xbmcaddon.Addon) -> List[str]:
+    """The groups this device shares: Tracking, then each one switched on."""
+    return [group for group in GROUPS
+            if group == TRACKING or addon.getSetting(GROUP_SWITCHES[group]) == 'true']
 
 
 def parse_show_dict(value: str) -> Dict[str, str]:
     """Parse a show list that ``validate_value`` already accepted."""
     return _checked_show_dict(value) or {}
+
+
+def parse_genre_list(raw: str) -> List[str]:
+    """The genres of a stored genre list; empty when none or unreadable."""
+    value = validate_value('guided_preset_genres', raw)
+    return [] if value in (None, 'none') else json.loads(str(value))
 
 
 def merge_show_dict(
@@ -147,7 +274,6 @@ def merge_show_dict(
 LocalWriteHook = Callable[[str, str, Dict[str, str]], None]
 
 _local_write_hook: Optional[LocalWriteHook] = None
-SYNCED_IDS = frozenset(k for keys in GROUPS.values() for k in keys)
 
 
 def set_local_write_hook(hook: Optional[LocalWriteHook]) -> None:

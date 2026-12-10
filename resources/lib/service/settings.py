@@ -38,7 +38,11 @@ import xbmcgui
 
 from resources.lib.constants import KODI_HOME_WINDOW_ID
 from resources.lib.data.queries import build_show_details_query, get_all_shows_query
-from resources.lib.data.settings_sync import local_write
+from resources.lib.data.settings_sync import (
+    GENRE_LIST_KEYS,
+    local_write,
+    parse_genre_list,
+)
 from resources.lib.utils import (
     _parse_show_setting,
     get_addon,
@@ -326,7 +330,7 @@ def validate_show_selections(
     # Validate selection (usersel)
     show_dict, needs_migration = _parse_show_setting(addon.getSetting('selection'))
     if show_dict:
-        valid_dict, orphaned, migrated, unchanged, _ = _validate_and_migrate_shows(
+        valid_dict, orphaned, migrated, unchanged, id_moves = _validate_and_migrate_shows(
             'selection', show_dict, id_to_title, title_to_id,
             current_show_ids, log
         )
@@ -334,7 +338,7 @@ def validate_show_selections(
         
         # Save if anything changed
         if orphaned > 0 or migrated > 0 or needs_migration:
-            addon.setSetting('selection', str(valid_dict))
+            local_write(addon, 'selection', str(valid_dict), id_moves)
             settings_changed = True
             
             if orphaned > 0:
@@ -430,9 +434,6 @@ class ServiceSettings:
     # Manual show selection (list of show IDs for usersel filter)
     selection: List[int] = field(default_factory=list)
     
-    # Appearance
-    theme: int = 0
-
     # Logging
     keep_logs: bool = False
 
@@ -453,20 +454,24 @@ def init_display_settings(addon: Optional[xbmcaddon.Addon] = None) -> None:
         addon = get_addon()
     
     setting = addon.getSetting
-    
+
+    def show(display_id: str, value: str) -> None:
+        # Each write makes Kodi save the whole settings file.
+        if setting(display_id) != value:
+            addon.setSetting(display_id, value)
+            log.debug("Display setting updated", setting=display_id, value=value)
+
     # Random order shows display - handles both old and new formats
     show_dict, _ = _parse_show_setting(setting('random_order_shows'))
     count = len(show_dict)
     display_text = lang(32569) % count if count > 0 else lang(32571)
-    addon.setSetting(id="random_order_shows_display", value=display_text)
-    log.debug("Init random_order_shows_display", value=display_text, count=count)
+    show("random_order_shows_display", display_text)
     
     # Selection (usersel) display - handles both old and new formats
     show_dict, _ = _parse_show_setting(setting('selection'))
     count = len(show_dict)
     display_text = lang(32569) % count if count > 0 else lang(32571)
-    addon.setSetting(id="selection_display", value=display_text)
-    log.debug("Init selection_display", value=display_text, count=count)
+    show("selection_display", display_text)
     
     # Playlist file display
     playlist_path = setting('user_playlist_path')
@@ -477,10 +482,9 @@ def init_display_settings(addon: Optional[xbmcaddon.Addon] = None) -> None:
         display_text = filename
     else:
         display_text = lang(32570)
-    addon.setSetting(id="playlist_file_display", value=display_text)
+    show("playlist_file_display", display_text)
     # Mirror to Advanced settings section
-    addon.setSetting(id="smartplaylist_filter_display", value=display_text)
-    log.debug("Init playlist_file_display", value=display_text, path=playlist_path)
+    show("smartplaylist_filter_display", display_text)
     
     # Movie playlist file display
     movie_playlist_path = setting('movie_user_playlist_path')
@@ -491,8 +495,11 @@ def init_display_settings(addon: Optional[xbmcaddon.Addon] = None) -> None:
         display_text = filename
     else:
         display_text = lang(32603)  # "All movies"
-    addon.setSetting(id="movie_playlist_file_display", value=display_text)
-    log.debug("Init movie_playlist_file_display", value=display_text, path=movie_playlist_path)
+    show("movie_playlist_file_display", display_text)
+
+    # Genre preset displays
+    for key in sorted(GENRE_LIST_KEYS):
+        show(f"{key}_display", ", ".join(parse_genre_list(setting(key))) or '-')
 
 
 def load_settings(
@@ -564,9 +571,6 @@ def load_settings(
         playlist_continuation_default_action=int(float(setting('playlist_continuation_default_action'))),
     )
     
-    # Theme setting
-    settings.theme = int(float(setting('theme')))
-
     # Handle maintainsmartplaylist setting (legacy)
     # Note: We only parse the setting here. The actual playlist updates
     # are triggered in daemon._on_settings_changed() AFTER self._settings

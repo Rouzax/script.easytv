@@ -1645,3 +1645,27 @@ msgstr ""
 msgctxt "#32821"
 msgid "Scan the code with your phone, or open this address:"
 msgstr ""
+
+msgctxt "#32822"
+msgid "Next-episode settings"
+msgstr ""
+
+msgctxt "#32823"
+msgid "Look and episode list"
+msgstr ""
+
+msgctxt "#32824"
+msgid "Show filter"
+msgstr ""
+
+msgctxt "#32825"
+msgid "Random Playlist"
+msgstr ""
+
+msgctxt "#32826"
+msgid "Playback prompts"
+msgstr ""
+
+msgctxt "#32827"
+msgid "Guided questions"
+msgstr ""

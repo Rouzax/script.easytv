@@ -985,6 +985,38 @@
 					<default>none</default>
 					<control type="edit" format="string" />
 				</setting>
+
+				<!-- Which optional setting groups this device shares; changed in the
+				     Shared settings window only. -->
+				<setting id="sync_group_look" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_filter" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_playlist" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_prompts" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_guided" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
 			</group>
 		</category>
 	</section>
