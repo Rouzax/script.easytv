@@ -517,6 +517,12 @@ SYNC_STATE_FILENAME = "sync_state.json"
 # JSON list of the setting ids settings sync is applying right now, so the
 # settings-changed handler treats them as received, not as user edits
 PROP_SYNC_APPLYING = "EasyTV.SyncApplying"
+# How settings sync is doing, set by the service for the Shared settings
+# window: 'ok', 'unreachable' or 'waiting'; when it last worked (HH:MM); and
+# how many received values wait until a settings screen or video is closed
+PROP_SYNC_STATE = "EasyTV.Sync.State"
+PROP_SYNC_CHECKED = "EasyTV.Sync.Checked"
+PROP_SYNC_WAITING = "EasyTV.Sync.Waiting"
 # Background check of the synced settings: every 600 ticks of 100 ms (60 s)
 SETTINGS_SYNC_INTERVAL_TICKS = 600
 # Put-off applies retried this often before a WARNING is logged

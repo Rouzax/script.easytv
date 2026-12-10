@@ -1,5 +1,6 @@
 """Tests for SharedSettings: join, receive, apply, send (sync step 4)."""
 import json
+import sys
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -24,6 +25,8 @@ class FakeDB:
         self.fail = False
         self.boxes = {}
         self.writes = []
+        self.box_groups = {}
+        self.calls = []
         self.database_name = 'easytv_db'
 
     def is_available(self):
@@ -38,6 +41,7 @@ class FakeDB:
         return self.settings_tables_ready
 
     def _check(self):
+        self.calls.append(sys._getframe(1).f_code.co_name)
         if self.fail:
             raise ConnectionError("database down")
 
@@ -80,6 +84,10 @@ class FakeDB:
     def touch_box(self, box_id, fingerprint):
         self._check()
         self.boxes[box_id] = fingerprint
+
+    def set_box_groups(self, box_id, groups):
+        self._check()
+        self.box_groups[box_id] = list(groups)
 
 
 class Store:
@@ -178,7 +186,7 @@ def test_join_notifies_once_with_count(db, tmp_path):
     db.put(RO, d(3))
     box = Box(db, tmp_path)
     box.start()
-    box.notify.assert_called_once_with(2)
+    box.notify.assert_called_once_with('tracking', 2)
 
 
 def test_join_without_changes_does_not_notify(db, tmp_path):
@@ -680,3 +688,242 @@ def test_settings_tables_created_later_let_the_box_reconcile(db, tmp_path):
     db.tables_creatable = True
     box.sync.check()
     assert box.sync.reconciled is True
+
+
+# --- optional groups --------------------------------------------------------
+
+LOOK_ON = {'sync_group_look': 'true'}
+LOOK = {'theme': '0', 'view_style': '0', 'sort_by': '1', 'sort_reverse': 'false',
+        'limit_shows': 'false', 'window_length': '10'}
+
+
+def _switch(box, on, group='look'):
+    """The Shared settings window writes the switch; Kodi reports the change."""
+    box.store.values[f'sync_group_{group}'] = 'true' if on else 'false'
+    return box.sync.on_local_change()
+
+
+def _look_keys(db):
+    return {k for _, k in db.rows} & set(LOOK)
+
+
+def test_switching_a_group_on_joins_it(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    rev = db.put('theme', '2')
+    assert _switch(box, True) == ['theme']
+    assert box.store.values['theme'] == '2'
+    assert box.state.joined == {'tracking', 'look'}
+    assert box.state.snapshot['theme'] == {'value': '2', 'rev': rev}
+    box.notify.assert_called_once_with('look', 1)
+    assert ('theme', '0') not in [(k, v) for k, v, *_ in db.writes]
+
+
+def test_join_seeds_optional_keys_when_empty(db, tmp_path):
+    box = Box(db, tmp_path, **LOOK, **LOOK_ON)
+    box.start()
+    assert _look_keys(db) == set(LOOK)
+    assert db.rows[(ADDON_ID, 'window_length')][0] == '10'
+    box.notify.assert_not_called()
+
+
+def test_join_after_preview_takes_the_newest_rows(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    db.put('sort_by', '2')
+    db.put('theme', '1')
+    # The user looks at the preview; meanwhile another device changes both.
+    db.put('sort_by', '4')
+    db.put('theme', '3')
+    _switch(box, True)
+    assert (box.store.values['sort_by'], box.store.values['theme']) == ('4', '3')
+    assert db.writes == []
+
+
+def test_joining_does_not_hide_changes_of_other_groups(db, tmp_path):
+    # Another device changes a Tracking setting while this one joins Look:
+    # the join's own writes get later revisions than that change.
+    box = _joined(db, tmp_path, **LOOK)
+    real = db.get_setting_rows
+
+    def rows_then_change(addon_id, ids, since_rev=0):
+        found = real(addon_id, ids, since_rev)
+        if 'theme' in ids and not db.box_changed:
+            db.box_changed = True
+            db.put(PS, 'true')
+        return found
+    db.box_changed = False
+    with patch.object(db, 'get_setting_rows', rows_then_change):
+        _switch(box, True)
+    box.sync.check()
+    assert box.store.values[PS] == 'true'
+
+
+def test_switched_off_group_neither_receives_nor_sends(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
+    box.sync._state.pending['theme'] = 1
+    box.sync._state.deferred['sort_by'] = 1
+    assert _switch(box, False) == []
+    st = box.state
+    assert st.joined == {'tracking'}
+    assert not set(LOOK) & (set(st.snapshot) | set(st.pending) | set(st.deferred))
+    before = len(db.writes)
+    box.store.values['theme'] = '3'
+    box.sync.on_local_change()
+    db.put('sort_by', '5')
+    assert box.sync.check() == []
+    assert len(db.writes) == before
+    assert (box.store.values['theme'], box.store.values['sort_by']) == ('3', '1')
+
+
+def test_switching_on_again_rejoins(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
+    _switch(box, False)
+    box.store.values['theme'] = '3'
+    box.sync.on_local_change()
+    _switch(box, True)
+    assert box.store.values['theme'] == '0'
+    assert db.writes == []
+
+
+def test_group_switched_while_the_service_was_off(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    db.put('theme', '2')
+    again = Box(db, tmp_path, **LOOK, **LOOK_ON)
+    again.start()
+    assert again.store.values['theme'] == '2'
+    box = Box(db, tmp_path, **LOOK)
+    box.start()
+    assert box.state.joined == {'tracking'}
+
+
+def test_receive_covers_only_active_joined_keys(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK, **LOOK_ON, length='5')
+    db.put('theme', '1')
+    db.put('length', '9')
+    assert box.sync.check() == ['theme']
+    assert box.store.values['length'] == '5'
+
+
+def test_optional_edit_is_sent(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
+    box.store.values['view_style'] = '3'
+    assert box.sync.on_local_change() == []
+    assert db.rows[(ADDON_ID, 'view_style')][0] == '3'
+
+
+def test_edit_right_after_a_join_survives_an_outage(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    _switch(box, True)
+    db.fail = True
+    box.store.values['theme'] = '3'
+    with patch.object(mod, 'log'):
+        box.sync.on_local_change()
+    db.fail = False
+    box.sync.check()
+    assert db.rows[(ADDON_ID, 'theme')][0] == '3'
+    assert box.store.values['theme'] == '3'
+
+
+def test_invalid_optional_row_is_not_applied(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
+    db.put('theme', '7')
+    db.put('limit_shows', 'yes')
+    with patch.object(mod, 'log'):
+        assert box.sync.check() == []
+    assert (box.store.values['theme'], box.store.values['limit_shows']) == ('0', 'false')
+
+
+def test_optional_key_apply_defers_while_dialog_open(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
+    db.put('theme', '1')
+    box.flags['ui'] = True
+    assert box.sync.check() == []
+    assert box.sync.status() == ('waiting', 1)
+    box.flags['ui'] = False
+    assert box.sync.check() == ['theme']
+    assert box.sync.status() == ('ok', 0)
+
+
+def test_join_skips_invalid_local_value(db, tmp_path):
+    box = Box(db, tmp_path, **{**LOOK, 'view_style': 'true'}, **LOOK_ON)
+    box.start()
+    assert (ADDON_ID, 'view_style') not in db.rows
+    assert 'look' in box.state.joined
+
+
+def test_switch_on_while_database_is_down_joins_later(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    db.put('theme', '2')
+    db.fail = True
+    with patch.object(mod, 'log'):
+        assert _switch(box, True) == []
+    assert box.store.values['theme'] == '0'
+    assert box.sync.status()[0] == 'unreachable'
+    db.fail = False
+    assert box.sync.check() == ['theme']
+
+
+def test_local_write_ignores_groups_this_box_does_not_share(db, tmp_path):
+    box = _joined(db, tmp_path, selection='{}')
+    box.sync.local_write('selection', d(5), {})
+    assert 'selection' not in box.state.snapshot
+
+
+def test_box_groups_written_when_groups_change(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    box_id = next(iter(db.boxes))
+    assert db.box_groups == {box_id: ['tracking']}
+    _switch(box, True)
+    assert db.box_groups == {box_id: ['tracking', 'look']}
+    db.box_groups.clear()
+    box.sync.check()
+    box.sync.check()
+    assert db.box_groups == {}
+    _switch(box, False)
+    assert db.box_groups == {box_id: ['tracking']}
+
+
+def test_cleared_data_registers_the_box_again(db, tmp_path):
+    box = _joined(db, tmp_path)
+    ids = set(db.boxes)
+    for table in (db.rows, db.boxes, db.box_groups):
+        table.clear()
+    db.epoch = 'e2'
+    with patch.object(mod, 'host_fingerprint', return_value=box.fp):
+        box.sync.check()
+    assert set(db.boxes) == ids and set(db.box_groups) == ids
+
+
+def test_box_is_seen_again_once_a_day(db, tmp_path):
+    box = _joined(db, tmp_path)
+    db.boxes.clear()
+    with patch.object(mod, 'host_fingerprint', return_value=box.fp):
+        box.sync.check()
+        assert db.boxes == {}
+        with patch.object(mod.time, 'monotonic', return_value=mod.time.monotonic() + 86401):
+            box.sync.check()
+    assert len(db.boxes) == 1
+
+
+def test_status_reports_unreachable_before_the_first_contact(db, tmp_path):
+    db.fail = True
+    box = Box(db, tmp_path)
+    with patch.object(mod, 'log'):
+        box.start()
+        assert box.sync.status() == ('unreachable', 0)
+        db.fail = False
+        box.sync.check()
+    assert box.sync.status() == ('ok', 0)
+
+
+def test_no_extra_queries_with_all_groups_off(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    box.sync.check()
+    db.calls.clear()
+    box.sync.check()
+    assert db.calls == ['get_settings_meta']
+    # A change of a group this box does not share is read past once.
+    db.put('theme', '2')
+    box.sync.check()
+    db.calls.clear()
+    box.sync.check()
+    assert db.calls == ['get_settings_meta']

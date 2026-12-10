@@ -113,7 +113,10 @@ from resources.lib.constants import (
     PROP_SERVICE_RUNNING,
     PROP_SHOWS_WITH_NEXT_EPISODES,
     PROP_SYNC_APPLYING,
+    PROP_SYNC_CHECKED,
     PROP_SYNC_PENDING_SHOWS,
+    PROP_SYNC_STATE,
+    PROP_SYNC_WAITING,
     PROP_VERSION,
     SETTING_MULTI_INSTANCE_SYNC,
     SETTINGS_SYNC_INTERVAL_TICKS,
@@ -139,7 +142,13 @@ from resources.lib.data.queries import (
     get_unwatched_shows_query,
 )
 from resources.lib.data.random_picks import RandomPickRecorder, read_local_picks
-from resources.lib.data.settings_sync import SYNCED_IDS, set_local_write_hook
+from resources.lib.data.settings_sync import (
+    GENRE_LIST_KEYS,
+    GROUP_NAME_IDS,
+    SHOW_DICT_KEYS,
+    SYNCED_IDS,
+    set_local_write_hook,
+)
 from resources.lib.data.shows import (
     extract_showids_from_playlist,
     fetch_show_episode_data,
@@ -185,7 +194,7 @@ from resources.lib.service.settings import (
     load_settings,
     validate_show_selections,
 )
-from resources.lib.service.shared_settings import SharedSettings
+from resources.lib.service.shared_settings import STATUS_UNREACHABLE, SharedSettings
 from resources.lib.utils import (
     StructuredLogger,
     get_bool_setting,
@@ -1329,10 +1338,20 @@ class ServiceDaemon:
             notify=self._notify_settings_received,
         )
 
-    def _notify_settings_received(self, count: int) -> None:
+    def _notify_settings_received(self, group: str, count: int) -> None:
         icon = os.path.join(self._addon.getAddonInfo('path'), 'icon.png')
         xbmcgui.Dialog().notification(
-            'EasyTV', lang(32817) % count, icon, NOTIFICATION_DURATION_MS)
+            'EasyTV', lang(32817) % (lang(GROUP_NAME_IDS[group]), count), icon, NOTIFICATION_DURATION_MS)
+
+    def _publish_sync_status(self) -> None:
+        """Say how settings sync is doing, for the Shared settings window."""
+        if self._shared_settings is None:
+            return
+        state, waiting = self._shared_settings.status()
+        self._window.setProperty(PROP_SYNC_STATE, state)
+        self._window.setProperty(PROP_SYNC_WAITING, str(waiting))
+        if state != STATUS_UNREACHABLE:
+            self._window.setProperty(PROP_SYNC_CHECKED, time.strftime('%H:%M'))
 
     def _start_settings_sync(self) -> None:
         """Start settings sync when multi-instance sync is on; never raises."""
@@ -1348,10 +1367,13 @@ class ServiceDaemon:
         self._settings_sync_ticks = 0
         set_local_write_hook(component.local_write)
         component.start()
+        self._publish_sync_status()
 
     def _stop_settings_sync(self) -> None:
         set_local_write_hook(None)
         self._shared_settings = None
+        for prop in (PROP_SYNC_STATE, PROP_SYNC_CHECKED, PROP_SYNC_WAITING):
+            self._window.clearProperty(prop)
 
     def _random_picks_writable(self) -> bool:
         """
@@ -1375,6 +1397,7 @@ class ServiceDaemon:
                 return
         self._settings_sync_ticks = 0
         received = component.check()
+        self._publish_sync_status()
         if received:
             self._apply_received_settings(set(received))
 
@@ -1384,9 +1407,9 @@ class ServiceDaemon:
         # these writes, it reloaded and refreshed, and nothing differs here.
         old_specials = self._settings.include_positioned_specials
         self._reload_settings(received_keys=keys)
-        if 'random_order_shows' in keys:
-            # The settings screen shows the list as a count it does not
-            # work out itself.
+        if keys & (SHOW_DICT_KEYS | GENRE_LIST_KEYS):
+            # The settings screen shows these lists as a count or as names
+            # it does not work out itself.
             init_display_settings(xbmcaddon.Addon())
         if self._settings.received_random_changes:
             self._adopt_shared_rows(self._settings.received_random_changes)
@@ -2411,6 +2434,7 @@ class ServiceDaemon:
         # Re-initialize storage if sync setting was just enabled
         if sync_changed and new_sync_enabled:
             self._initialize_storage()
+            init_display_settings(xbmcaddon.Addon())
         
         # Check if smart playlist setting was just enabled
         # Now self._settings has the new value, so _update_smartplaylist will work
@@ -2438,6 +2462,7 @@ class ServiceDaemon:
         # Last, so a send happens only after this box acted on the change.
         if self._shared_settings is not None and not received_keys:
             merged = self._shared_settings.on_local_change()
+            self._publish_sync_status()
             # Other boxes' changes merged into the send: handled now, so
             # the settings callback for that write finds nothing new.
             if merged:

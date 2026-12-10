@@ -701,6 +701,7 @@ class TestSettingsSyncWiring:
     def _daemon(self):
         d = _make_daemon()
         d._shared_settings = MagicMock()
+        d._shared_settings.status.return_value = ('ok', 0)
         d._shared_settings.check.return_value = []
         d._settings_sync_ticks = 0
         return d
@@ -711,6 +712,7 @@ class TestSettingsSyncWiring:
         d._shared_settings = None
         order = []
         component = MagicMock()
+        component.status.return_value = ('ok', 0)
         component.start.side_effect = lambda: order.append('start') or True
         with patch.object(dmod, 'PlaybackMonitor'), patch.object(dmod, 'LibraryMonitor'), \
                 patch.object(dmod, 'EpisodeTracker'), \
@@ -828,6 +830,10 @@ class TestSettingsSyncWiring:
         assert order == [('load', None), 'send']
 
     @pytest.mark.parametrize('key,refreshed', [('random_order_shows', True),
+                                               ('selection', True),
+                                               ('guided_preset_genres', True),
+                                               ('guided_preset_ignore_genres', True),
+                                               ('theme', False),
                                                ('include_positioned_specials', False)])
     @patch('resources.lib.service.daemon.load_settings')
     def test_received_list_refreshes_its_count_in_the_settings_screen(
@@ -881,6 +887,7 @@ class TestSettingsSyncWiring:
         d._shared_settings = None
         d._sync_enabled = False
         component = MagicMock()
+        component.status.return_value = ('ok', 0)
         mock_load.return_value = MagicMock(include_positioned_specials=False,
                                            maintainsmartplaylist=False,
                                            received_random_changes=[])
@@ -888,12 +895,82 @@ class TestSettingsSyncWiring:
         d._settings.maintainsmartplaylist = False
         d._window.getProperty.return_value = ''
         with patch.object(type(d), '_create_shared_settings', return_value=component), \
-                patch.object(type(d), '_initialize_storage'):
+                patch.object(type(d), '_initialize_storage'), \
+                patch('resources.lib.service.daemon.init_display_settings') as init_display:
             d._on_settings_changed()
+        # The lists the join adopted are shown as counts in the settings screen.
+        init_display.assert_called_once()
         component.start.assert_called_once()
         assert d._shared_settings is component
         assert mock_load.call_args.kwargs['received_keys'] == SYNCED_IDS
         component.on_local_change.assert_not_called()
+
+    def _sync_props(self, d):
+        """The sync status the Shared settings window would read."""
+        props = {}
+        for call in d._window.method_calls:
+            if call[0] == 'setProperty' and call.args[0].startswith('EasyTV.Sync.'):
+                props[call.args[0][len('EasyTV.Sync.'):]] = call.args[1]
+            elif call[0] == 'clearProperty':
+                props.pop(call.args[0][len('EasyTV.Sync.'):], None)
+        return props
+
+    def test_status_properties_after_check(self):
+        d = self._daemon()
+        with patch('resources.lib.service.daemon.time.strftime', return_value='21:04'):
+            d._check_settings_sync(force=True)
+        assert self._sync_props(d) == {'State': 'ok', 'Checked': '21:04', 'Waiting': '0'}
+        d._shared_settings.status.return_value = ('waiting', 2)
+        with patch('resources.lib.service.daemon.time.strftime', return_value='21:05'):
+            d._check_settings_sync(force=True)
+        assert self._sync_props(d) == {'State': 'waiting', 'Checked': '21:05', 'Waiting': '2'}
+
+    def test_unreachable_status_keeps_the_last_good_check_time(self):
+        d = self._daemon()
+        with patch('resources.lib.service.daemon.time.strftime', return_value='21:04'):
+            d._check_settings_sync(force=True)
+        d._shared_settings.status.return_value = ('unreachable', 0)
+        with patch('resources.lib.service.daemon.time.strftime', return_value='21:05'):
+            d._check_settings_sync(force=True)
+        assert self._sync_props(d) == {'State': 'unreachable', 'Checked': '21:04', 'Waiting': '0'}
+
+    def test_status_properties_cleared_when_sync_stops(self):
+        d = self._daemon()
+        d._check_settings_sync(force=True)
+        d._stop_settings_sync()
+        assert self._sync_props(d) == {}
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    def test_status_is_known_right_after_the_start(self, _sync):
+        d = self._daemon()
+        component = d._shared_settings
+        with patch.object(type(d), '_create_shared_settings', return_value=component):
+            d._start_settings_sync()
+        assert self._sync_props(d)['State'] == 'ok'
+        d._stop_settings_sync()
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_status_is_updated_after_a_settings_save(self, mock_load, _sync):
+        d = self._daemon()
+        mock_load.return_value = MagicMock(include_positioned_specials=False,
+                                           maintainsmartplaylist=False)
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.return_value = ''
+        d._shared_settings.status.return_value = ('unreachable', 0)
+        d._on_settings_changed()
+        assert self._sync_props(d)['State'] == 'unreachable'
+
+    def test_join_notification_names_the_group(self):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        texts = {32823: 'Look and episode list', 32817: '%s: %d changed'}
+        with patch.object(dmod, 'lang', side_effect=texts.get), \
+                patch.object(dmod.xbmcgui, 'Dialog') as dialog, \
+                patch.object(dmod.os.path, 'join', return_value='icon.png'):
+            d._notify_settings_received('look', 3)
+        assert dialog.return_value.notification.call_args.args[1] == 'Look and episode list: 3 changed'
 
     @patch('resources.lib.service.daemon.reset_storage')
     @patch('resources.lib.service.daemon.get_bool_setting', return_value=False)
