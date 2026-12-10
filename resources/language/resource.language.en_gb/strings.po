@@ -562,27 +562,27 @@ msgid "How much of the playlist should be movies. 0% = no movies, 50% = equal mi
 msgstr ""
 
 msgctxt "#32424"
-msgid "Show a notification with title and details when an episode starts playing."
+msgid "Show a notification with title and details when an episode starts playing. Shared with your other devices if 'Random Playlist' is on in Shared settings."
 msgstr ""
 
 msgctxt "#32425"
-msgid "After an episode ends, show a dialog asking if you want to watch the next one."
+msgid "After an episode ends, show a dialog asking if you want to watch the next one. Shared with your other devices if 'Playback prompts' is on in Shared settings."
 msgstr ""
 
 msgctxt "#32426"
-msgid "How long the prompt stays on screen. Set to 0 for no automatic dismissal."
+msgid "How long the prompt stays on screen. Set to 0 for no automatic dismissal. Shared with your other devices if 'Playback prompts' is on in Shared settings."
 msgstr ""
 
 msgctxt "#32427"
-msgid "What happens if you don't respond to the prompt."
+msgid "What happens if you don't respond to the prompt. Shared with your other devices if 'Playback prompts' is on in Shared settings."
 msgstr ""
 
 msgctxt "#32428"
-msgid "Show the prompt even during EasyTV's random playlists. Normally playlists continue automatically."
+msgid "Show the prompt even during EasyTV's random playlists. Normally playlists continue automatically. Shared with your other devices if 'Playback prompts' is on in Shared settings."
 msgstr ""
 
 msgctxt "#32429"
-msgid "If you start an episode but there's an earlier unwatched one, ask if you want to watch that instead."
+msgid "If you start an episode but there's an earlier unwatched one, ask if you want to watch that instead. Shared with your other devices if 'Playback prompts' is on in Shared settings."
 msgstr ""
 
 msgctxt "#32430"
@@ -1227,7 +1227,7 @@ msgstr ""
 
 #. Positioned specials setting help text
 msgctxt "#32712"
-msgid "When enabled, specials with TVDB positioning data (e.g., 'airs before S10E56') will be included in the watch order at their designated position. Non-positioned specials are always ignored."
+msgid "When enabled, specials with TVDB positioning data (e.g., 'airs before S10E56') will be included in the watch order at their designated position. Non-positioned specials are always ignored. Shared with your other devices when multi-instance sync is on."
 msgstr ""
 
 # =============================================================================
@@ -1792,4 +1792,196 @@ msgstr ""
 
 msgctxt "#32858"
 msgid "Select a group to see what it changes before you turn it on or off."
+msgstr ""
+
+msgctxt "#32859"
+msgid "Select shows where episode order doesn't matter. These are a subset of your included shows: if 'Use only selected shows' is enabled, a show must also be in that list to play here. Shared with your other devices when multi-instance sync is on."
+msgstr ""
+
+msgctxt "#32860"
+msgid "Choose the accent color theme for EasyTV windows and dialogs. Shared with your other devices if 'Look and episode list' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32861"
+msgid "Visual layout for the episode list. Shared with your other devices if 'Look and episode list' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32862"
+msgid "How to sort shows in the episode list. Shared with your other devices if 'Look and episode list' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32863"
+msgid "Flip the sort direction. Shared with your other devices if 'Look and episode list' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32864"
+msgid "Cap the number of shows in the list. Can improve speed on slower systems. Shared with your other devices if 'Look and episode list' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32865"
+msgid "Maximum number of shows to display. Shared with your other devices if 'Look and episode list' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32866"
+msgid "When enabled, EasyTV only uses shows you've specifically chosen instead of your entire library. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32867"
+msgid "How to choose which shows EasyTV uses. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32868"
+msgid "Open selector to choose which TV shows EasyTV will use. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32869"
+msgid "Skip: exclude series premieres. Mix in: include normally. Only: show only premieres (filters the list to premiere episodes). Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32870"
+msgid "Skip: exclude season premieres (S02E01, S03E01, etc.). Mix in: include normally. Only: show only premieres. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32871"
+msgid "Filter shows by typical episode duration. Only shows within the specified range will be included. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32872"
+msgid "Only include shows with episodes at least this long. Set to 0 for no minimum. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32873"
+msgid "Only include shows with episodes no longer than this. Set to 0 for no maximum. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32874"
+msgid "Hide random-order shows from the episode list. They'll still appear in random playlists. Shared with your other devices if 'Show filter' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32875"
+msgid "What to include in the random playlist. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32876"
+msgid "Number of episodes (and movies, if enabled) in the playlist. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32877"
+msgid "Allow the same show to appear multiple times in a single playlist. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32878"
+msgid "Spread out gives every other show a turn before repeating one, so a show only comes back once the rest have been used. Truly random draws every episode from all your shows, so a show can repeat at any time. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32879"
+msgid "Which TV episodes to include in random playlists: unwatched, watched, or both. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32880"
+msgid "When using 'Both', this controls how often unwatched episodes are picked vs. watched episodes. 50% means equal chance, 80% means mostly unwatched. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32881"
+msgid "Partially watched episodes play first in the playlist. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32882"
+msgid "Automatically skip to where you left off for episodes. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32883"
+msgid "Prioritize partially watched movies at the start of the playlist. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32884"
+msgid "When playing a partial movie, automatically skip to where you left off. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32885"
+msgid "Choose which movies to include: unwatched, watched, or both. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32886"
+msgid "Start watched movies at a random point, like catching a movie on TV. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32887"
+msgid "How much of the playlist should be movies. 0% = no movies, 50% = equal mix, 100% = all movies. Shared with your other devices if 'Random Playlist' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32888"
+msgid "Return to the episode list after an episode finishes playing. Shared with your other devices if 'Playback prompts' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32889"
+msgid "When a random playlist ends, show a prompt asking whether to generate another playlist with the same settings. Shared with your other devices if 'Playback prompts' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32890"
+msgid "Seconds before the continuation prompt auto-dismisses. Set to 0 for no automatic dismissal. Shared with your other devices if 'Playback prompts' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32891"
+msgid "What happens when the countdown timer reaches zero without user input. Shared with your other devices if 'Playback prompts' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32892"
+msgid "Before Browse or Random Playlist opens, ask a few quick questions (genre, episode length, era, rating, how much to watch) and only offer shows that match. Your answers apply to this launch only and are never saved to settings. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32893"
+msgid "Ask each launch, apply a pre-set list silently, or skip this filter. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32894"
+msgid "Ask each launch, apply a pre-set list silently, or skip this filter. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32895"
+msgid "Ask each launch, apply a pre-set length silently, or skip. Skip still uses the Duration Filter from the Shows category when that is enabled. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32896"
+msgid "Ask each launch, apply a pre-set recency silently, or skip this filter. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32897"
+msgid "Ask each launch, apply a pre-set minimum rating silently, or skip this filter. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32898"
+msgid "Ask each launch, apply a pre-set minimum silently, or skip this filter. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32899"
+msgid "Pick the genres the pre-set will exclude. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32900"
+msgid "Pick the genres the pre-set will require. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32901"
+msgid "Length bucket applied without asking. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32902"
+msgid "0 disables the pre-set. Applied without asking. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32903"
+msgid "Minimum rating applied without asking. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32904"
+msgid "Minimum available episodes applied without asking. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32905"
+msgid "Pre-select your previous answers the next time the questions appear. Shared with your other devices if 'Guided questions' is on in Shared settings."
+msgstr ""
+
+msgctxt "#32906"
+msgid "Show how many shows remain next to each answer. Shared with your other devices if 'Guided questions' is on in Shared settings."
 msgstr ""

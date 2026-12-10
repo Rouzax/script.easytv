@@ -281,3 +281,35 @@ def test_no_synced_setsetting_outside_helper():
                     if pattern.search(line):
                         hits.append(f"{rel}:{n}")
     assert hits == []
+
+
+# The button the settings screen shows for a list setting it cannot show itself.
+_LIST_BUTTONS = {
+    'random_order_shows': 'select_random_order_shows',
+    'selection': 'select_shows',
+    'guided_preset_genres': 'guided_preset_genres_action',
+    'guided_preset_ignore_genres': 'guided_preset_ignore_genres_action',
+}
+
+
+def test_synced_settings_help_names_their_group():
+    path = os.path.join(_ROOT, 'resources/language/resource.language.en_gb/strings.po')
+    with open(path, encoding='utf-8') as f:
+        strings = dict(re.findall(r'msgctxt "#(\d+)"\nmsgid "(.*)"', f.read()))
+    main = _xml_settings('settings.xml')
+    expected = {}
+    for group, keys in ss.GROUPS.items():
+        name = strings[str(ss.GROUP_NAME_IDS[group])]
+        sentence = ('Shared with your other devices when multi-instance sync is on.'
+                    if group == ss.TRACKING else
+                    f"Shared with your other devices if '{name}' is on in Shared settings.")
+        expected.update({_LIST_BUTTONS.get(key, key): sentence for key in keys})
+    for sid, element in main.items():
+        text = strings.get(element.get('help') or '', '')
+        if sid in expected:
+            assert text.endswith(' ' + expected[sid]), sid
+        else:
+            assert 'Shared with your other devices' not in text, sid
+    for sid, element in _xml_settings('settings_clone.xml').items():
+        # A clone's settings belong to the clone and are not shared.
+        assert 'Shared with your other devices' not in strings.get(element.get('help') or '', ''), sid
