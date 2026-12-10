@@ -130,16 +130,68 @@ When you first enable sync:
 
 ## Shared Settings
 
-Two settings decide which episode is "next" for a show. With sync on, EasyTV keeps them the same on every device, so you change them on one device and the others follow:
+Besides watch progress, your devices can share EasyTV settings: change a setting on one device and the others follow. Two settings are always shared. For all others you choose, per group and per device.
+
+### Always Shared
+
+Two settings decide which episode is "next" for a show, so every device with sync on shares them:
 
 | Setting | Why it has to match |
 |---------|---------------------|
 | **[Random-order shows](random-order-shows.md)** | These shows get a random episode instead of the next one in order. Two devices with different lists would keep overwriting each other's next episode. |
 | **Include positioned specials** | Changes the episode order. A device that includes these specials and one that leaves them out disagree on what comes next. |
 
-Every other EasyTV setting stays on its own device, so each device can have its own view style, launch behaviour, playlist settings, notifications and logging. [Clones](clones.md) keep their own settings too.
+### Choose What Else to Share
 
-### What Happens When You Change One
+Open **Settings → Advanced → Multi-Instance Sync → Shared settings...**. The button appears when sync is on.
+
+![The Shared settings window with the six groups](assets/screenshots/dialog-shared-settings.png)
+
+Every group is off until you turn it on, and a setting is only shared between the devices that have its group on. So turn a group on **on every device that should match**.
+
+| Group | Settings in it |
+|-------|----------------|
+| **Look and episode list** | Theme, view style, sort order, reverse sort order, limit shows displayed, maximum shows |
+| **Show filter** | Use only selected shows, selection method, the selected shows, series and season premieres, the duration filter, hide random-order shows |
+| **Random Playlist** | Playlist content and length, repeating shows, episode and movie selection, unwatched episode chance, movie chance, unfinished episodes and movies, resume points, movies from a random point, show info when playing |
+| **Playback prompts** | The next-episode prompt, the warning about earlier unwatched episodes, the prompt to continue a playlist, return to EasyTV after playback |
+| **Guided questions** | Every setting of the [guided questions](guided-questions.md), including the pre-set genres |
+
+Select a group to see what turning it on does, before anything changes:
+
+![The settings that change on this device when the group is turned on](assets/screenshots/dialog-shared-settings-preview.png)
+
+- **Other devices already share the group:** this device takes their values. The window lists each setting that changes, with its value now and afterwards.
+- **No device shares it yet:** this device's values become the shared ones.
+
+Turning a group off keeps this device's settings as they are. They no longer follow the other devices, and changes you make here are no longer sent. The other devices don't change.
+
+> **Filtering by smart playlist?** The choice to use a smart playlist is shared, but the playlist file is not, because its location can differ per device. Choose the playlist file on each device.
+
+### Common Setups
+
+**Every device the same:** start on the device whose settings you want to keep and turn on all the groups there. Then turn them on on each of the other devices.
+
+**One device looks different:** turn on the groups you want everywhere, but leave **Look and episode list** off on that device.
+
+### Settings That Are Never Shared
+
+| Setting | Why |
+|---------|-----|
+| When I open EasyTV, and Show notification when ready | Chosen per device |
+| The smart playlist files for shows and for movies, and whether to ask for a playlist each time | The location can differ per device |
+| Auto-generated playlists | Each device writes its own playlist files |
+| Debug logging | For finding a problem on one device |
+| Enable multi-instance sync | Each device turns sync on itself |
+| Custom icon | The image is stored on the device |
+
+[Clones](clones.md) keep their own settings too.
+
+### Telling Your Devices Apart
+
+The window lists devices by their Kodi device name, and shows the ones that used the database in the last 30 days. If they all have the same name, change it in Kodi under **Settings → Services → General → Device name**. The new name shows up after that Kodi has restarted.
+
+### What Happens When You Change a Shared Setting
 
 Change the setting on any device and save it as usual. Then:
 
@@ -150,15 +202,15 @@ Change the setting on any device and save it as usual. Then:
 
 When another device adds a show to random order, the other devices show the episode that device picked, so every device has the same next episode for it.
 
-If two devices change the random-order list at about the same time, both changes are kept: a show added on one device and a show added on the other both end up in the list.
+If two devices change the random-order list or the selected shows at about the same time, both changes are kept: a show added on one device and a show added on the other both end up in the list.
 
 A change made while the database can't be reached is sent once it is back, even if Kodi was restarted in between. The same goes for a change made while sync was turned off on this device: it is sent when you turn sync back on. In both cases, if another device changed the same setting in the meantime, that device's change wins and yours is dropped. The log records this as `settings_sync.pending_lost`.
 
 ### Turning Sync On for Another Device
 
-The first time a device connects to the shared database, it takes the values the other devices already share, replacing its own. If that changes anything, a notification says how many settings changed. If no device has shared them yet, this device's values become the shared ones.
+The first time a device connects to the shared database, it takes the two always-shared settings from the other devices, replacing its own. If that changes anything, a notification says how many settings changed. If no device has shared them yet, this device's values become the shared ones.
 
-So set these two settings up on the device whose choices you want to keep, and turn sync on there first.
+So set these two settings up on the device whose choices you want to keep, and turn sync on there first. The groups stay off until you turn them on in the Shared settings window.
 
 ### If the Database Is Down When Kodi Starts
 
@@ -207,7 +259,7 @@ You can clear all shared sync data if you need a fresh start:
 
 This deletes all show tracking data, the shared episode analysis and the shared settings from the shared database, and resets the revision counter. The next service restart will repopulate the data. Each device refills the shared episode analysis from its own copy at its next full refresh, so nothing has to be measured again.
 
-Your random-order list and positioned-specials choice are not lost: each device still has them in its own settings. Within about a minute every device joins again, and the first one to do so shares its values. If your devices had different values before you cleared, that first device's values become the ones every device uses.
+Your settings are not lost: each device still has them, and the groups you turned on stay on. Within about a minute every device joins again, and the first one to do so shares its values. If your devices had different values before you cleared, that first device's values become the ones every device uses.
 
 ### When to Clear Sync Data
 
@@ -225,7 +277,6 @@ Your random-order list and positioned-specials choice are not lost: each device 
 | Limitation | Details |
 |------------|---------|
 | **Clones don't sync** | [Clones](clones.md) use the main addon's background service data locally. They don't participate in multi-instance sync, and their settings are not shared. |
-| **Two settings are shared** | Only random-order shows and positioned specials are kept the same on every device (see [Shared Settings](#shared-settings)). |
 | **Requires shared MySQL/MariaDB** | SQLite (Kodi's default) doesn't support multi-device access. |
 | **pymysql required** | The `script.module.pymysql` addon must be available. It's bundled with EasyTV but must be importable. |
 | **One-way episode tracking** | Sync shares which episode is "next". It doesn't sync Kodi's watch status, which is handled by Kodi's own shared database. |
@@ -272,7 +323,7 @@ One device updates but others don't reflect the change.
 Devices show different next episodes for the same show.
 
 **Check:**
-1. Compare random-order show selections and the "Include positioned specials" setting. Sync keeps them the same, but a device that is playing or has a settings screen open waits before taking a change (see [What Happens When You Change One](#what-happens-when-you-change-one)).
+1. Compare random-order show selections and the "Include positioned specials" setting. Sync keeps them the same, but a device that is playing or has a settings screen open waits before taking a change (see [What Happens When You Change a Shared Setting](#what-happens-when-you-change-a-shared-setting)).
 2. If one device still differs after a minute with nothing playing and no settings screen open, check its log for `settings_sync.check_error` or `Database unavailable`.
 3. If settings match, try clearing sync data and letting devices repopulate
 

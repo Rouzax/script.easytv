@@ -60,7 +60,7 @@ If you run Kodi on multiple devices (living room, bedroom, etc.) with a **shared
 1. Enable **"Enable multi-instance sync"** in **Settings → Advanced → Multi-Instance Sync** on every device
 2. That's it: EasyTV auto-detects your database from `advancedsettings.xml`
 
-> **Note:** Some settings affect episode ordering and must match across all synced devices: **Random-order shows** and **Include positioned specials**. Mismatched settings will cause each device to calculate different "next episodes."
+EasyTV keeps the settings that decide the next episode the same on every device. Under **Shared settings...** you can also share the look, show filter, random playlist, playback prompts and guided questions.
 
 For detailed setup, see the [Multi-Instance Sync](https://rouzax.github.io/script.easytv/docs/multi-instance-sync/) documentation.
 

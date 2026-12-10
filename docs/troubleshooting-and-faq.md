@@ -234,15 +234,27 @@ If you're using [multi-instance sync](multi-instance-sync.md), these are the mos
 1. Confirm multi-instance sync is enabled on **all** devices
 2. Verify all devices connect to the **same** database server and database name
 3. Check logs on each device. Look for `Using shared database storage`.
-4. Random-order shows and positioned specials are shared between devices. A device that is playing, or has a settings screen open, takes another device's change only once playback ends or the screen closes.
+4. Random-order shows and positioned specials are always shared between devices. A device that is playing, or has a settings screen open, takes another device's change only once playback ends or the screen closes.
 
-#### My Random-Order List Changed by Itself
+#### A Setting Changed by Itself
 
-**Symptoms:** Shows appeared in or disappeared from your random-order list, or "Include positioned specials" switched, without you changing them on this device. You may also have seen a notification "Settings synced from other devices".
+**Symptoms:** An EasyTV setting has a different value than you gave it on this device, for example the theme, or shows appeared in or disappeared from your random-order list. You may also have seen a notification such as "Look and episode list: 3 changed to match your other devices".
 
-**Cause:** With multi-instance sync on, these two settings are kept the same on every device. Someone changed them on another device, or this device joined the shared settings and took the values the other devices already had.
+**Cause:** With multi-instance sync on, the setting is shared, and someone changed it on another device. Random-order shows and "Include positioned specials" are always shared. Other settings are shared if their group is on in **Settings → Advanced → Multi-Instance Sync → Shared settings...**; that window also shows which devices share each group.
 
-**Solution:** Change the setting on any device; the others follow within about a minute. To keep a device's own choices when you first turn sync on, turn sync on on that device first. See [Shared Settings](multi-instance-sync.md#shared-settings).
+**Solution:**
+- To give this device its own value, open **Shared settings...**, turn the group off, and then change the setting. The two always-shared settings can't differ while sync is on.
+- To change it everywhere, change it on any device that shares the group; the others follow within about a minute.
+
+#### A Shared Setting Doesn't Arrive
+
+**Symptoms:** You changed a setting on one device, but another device keeps its own value.
+
+**Solutions:**
+1. Open **Shared settings...** on both devices and check that the group is on. It has to be on on each of them.
+2. Read the line at the top of that window. If it says a received change waits, stop the video and close any settings or add-on information screen on that device.
+3. If it says the shared database can't be reached, see [Database Unavailable](#database-unavailable).
+4. Check that the setting can be shared: see [Settings That Are Never Shared](multi-instance-sync.md#settings-that-are-never-shared).
 
 #### pymysql Missing
 
