@@ -93,16 +93,9 @@ def _get_population(filter_enabled, populate_by, playlist_source,
 
 
 def _get_skin_setting(addon):
-    """Get skin style setting, handling legacy values."""
-    view_style = addon.getSetting('view_style')
-    if view_style == 'true':
-        addon.setSetting('view_style', '1')
-        return 1
-    if view_style in ('false', '32073'):
-        addon.setSetting('view_style', '1')
-        return 0
+    """The episode list's view style; the first one when it cannot be read."""
     try:
-        return int(view_style)
+        return int(addon.getSetting('view_style'))
     except (ValueError, TypeError):
         return 0
 
@@ -399,6 +392,19 @@ def _handle_special_modes(mode, addon, log, addon_name='EasyTV'):
             f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
         )
 
+    elif mode == 'shared_settings':
+        log.debug("Shared settings mode")
+        from resources.lib.ui import shared_settings_window
+        # The add-on information screen under the settings keeps the settings
+        # as they were when it opened. While it is open the service does not
+        # apply received values, and it could save its copy over the switch.
+        xbmc.executebuiltin('Dialog.Close(all,true)', True)
+        shared_settings_window.show_shared_settings()
+        addon_id = addon.getAddonInfo('id')
+        xbmc.executebuiltin(
+            f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
+        )
+
     elif mode == 'dialog_preview':
         log.debug("Dialog preview mode")
         try:
@@ -561,3 +567,8 @@ def main() -> None:
         except Exception:
             import traceback
             xbmc.log(f"[EasyTV] Unhandled error: {traceback.format_exc()}", xbmc.LOGERROR)
+    finally:
+        # Kodi does not free a script's connection when the script ends: each
+        # run would leave one behind, holding the locks of its last read.
+        from resources.lib.data.storage import reset_storage
+        reset_storage()

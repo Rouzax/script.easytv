@@ -20,6 +20,9 @@ class _Home:
     def setProperty(self, name: str, value: str) -> None:
         self.props[name] = value
 
+    def getProperty(self, name: str) -> str:
+        return self.props.get(name, "")
+
 
 class _Addon:
     def __init__(self, theme: str) -> None:
@@ -53,7 +56,7 @@ def _use_addon(monkeypatch, themes: Dict[str, str]) -> List[object]:
 def test_publish_theme_puts_the_chosen_colours_on_the_home_window(monkeypatch, home):
     _use_addon(monkeypatch, {"": "2"})
     ui.publish_theme()
-    assert home.opened == [10000]  # type: ignore[attr-defined]
+    assert set(home.opened) == {10000}  # type: ignore[attr-defined]
     assert home.props == THEME_COLORS["2"]
 
 
@@ -69,6 +72,27 @@ def test_publish_theme_falls_back_to_golden_hour(monkeypatch, home, stored):
     _use_addon(monkeypatch, {"": stored})
     ui.publish_theme()
     assert home.props == THEME_COLORS["0"]
+
+
+def test_theme_preview_property_overrides_the_setting(monkeypatch, home):
+    _use_addon(monkeypatch, {"": "2"})
+    home.props["EasyTV.ThemePreview"] = "3"
+    assert ui.theme_index(_Addon("2")) == "3"
+    assert ui.theme_colors() == THEME_COLORS["3"]
+
+
+@pytest.mark.parametrize("preview", ["", "9", "x"])
+def test_theme_index_ignores_an_unknown_preview_value(home, preview):
+    home.props["EasyTV.ThemePreview"] = preview
+    assert ui.theme_index(_Addon("2")) == "2"
+
+
+def test_the_theme_setting_is_read_in_one_place():
+    # A second reader would miss the preview override.
+    root = SKIN_DIR.parents[2]
+    readers = [str(p.relative_to(root)) for p in root.rglob("*.py")
+               if re.search(r"getSetting\((SETTING_THEME|['\"]theme['\"])", p.read_text(encoding="utf-8"))]
+    assert readers == ["lib/ui/__init__.py"]
 
 
 def test_publish_colors_sets_the_given_palette(home):

@@ -152,3 +152,24 @@ class TestMissedCheckRefreshesDisplayProps:
 
         storage.get_ondeck_bulk.assert_called_once_with([7], refresh_display=True)
         assert monitor._pending_missed_check == (7, 16, 'Barry')
+
+
+class TestPromptInfoAfterPlayback:
+    """No prompt info is normal with the prompt off, for a random-order show
+    and after a show's last episode; only half-filled info is a fault."""
+
+    def _end_episode(self, info):
+        monitor = _make_monitor()
+        monitor._last_playing_showid = 7
+        monitor._get_nextprompt_info.return_value = info
+        with patch('resources.lib.service.playback_monitor.xbmc.sleep'):
+            monitor._handle_playback_end(user_stopped=False)
+        monitor._set_nextprompt_info.assert_called_once_with({})
+        return monitor._log.warning
+
+    def test_no_prompt_prepared_is_not_a_warning(self):
+        self._end_episode({}).assert_not_called()
+
+    def test_half_filled_prompt_info_warns(self):
+        warning = self._end_episode({'season': 1, 'episode': 4})
+        assert warning.call_args.kwargs['event'] == 'playback.prompt_incomplete'

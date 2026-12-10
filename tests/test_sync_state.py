@@ -75,59 +75,66 @@ def test_save_is_atomic(path):
 
 
 def test_box_id_is_stable_for_same_fingerprint(path):
-    first, regenerated = st.box_id(path, 'Living|aa:bb')
+    first, regenerated = st.box_id(path, 'Living|00:11:22:33:44:AA')
     assert regenerated is False and len(first) == 36
-    again, regenerated = st.box_id(path, 'Living|aa:bb')
+    again, regenerated = st.box_id(path, 'Living|00:11:22:33:44:AA')
     assert (again, regenerated) == (first, False)
 
 
 def test_box_id_keeps_database_state(path):
     st.save_sync_state(path, 'db', st.SyncState(epoch='e'))
-    st.box_id(path, 'Living|aa:bb')
+    st.box_id(path, 'Living|00:11:22:33:44:AA')
     assert st.load_sync_state(path, 'db').epoch == 'e'
 
 
 def test_box_id_regenerates_when_fingerprint_differs(path):
-    first, _ = st.box_id(path, 'Living|aa:bb')
+    first, _ = st.box_id(path, 'Living|00:11:22:33:44:AA')
     with patch.object(st, "log") as log:
-        second, regenerated = st.box_id(path, 'Bedroom|cc:dd')
+        second, regenerated = st.box_id(path, 'Bedroom|00:11:22:33:44:BB')
     assert regenerated is True and second != first
     assert log.warning.call_args.kwargs["event"] == "sync_state.box_regenerated"
-    assert st.box_id(path, 'Bedroom|cc:dd') == (second, False)
+    assert st.box_id(path, 'Bedroom|00:11:22:33:44:BB') == (second, False)
 
 
 def test_unknown_mac_does_not_regenerate(path):
-    first, _ = st.box_id(path, 'Living|aa:bb')
+    first, _ = st.box_id(path, 'Living|00:11:22:33:44:AA')
     assert st.box_id(path, 'Living|') == (first, False)
 
 
 def test_box_id_kept_when_first_start_had_no_mac(path):
     first, _ = st.box_id(path, 'Living|')
-    assert st.box_id(path, 'Living|aa:bb') == (first, False)
-    assert st.box_id(path, 'Living|aa:bb') == (first, False)
+    assert st.box_id(path, 'Living|00:11:22:33:44:AA') == (first, False)
+    assert st.box_id(path, 'Living|00:11:22:33:44:AA') == (first, False)
 
 
 def test_box_id_replacement_logs_no_name_or_mac(path):
-    st.box_id(path, 'Living|aa:bb')
+    st.box_id(path, 'Living|00:11:22:33:44:AA')
     with patch.object(st, "log") as log:
-        st.box_id(path, 'Bedroom|cc:dd')
+        st.box_id(path, 'Bedroom|00:11:22:33:44:BB')
     logged = str(log.warning.call_args)
-    for private in ('Living', 'Bedroom', 'aa:bb', 'cc:dd'):
+    for private in ('Living', 'Bedroom', '00:11:22:33:44:AA', '00:11:22:33:44:BB'):
         assert private not in logged
 
 
 def test_fingerprints_conflict_only_when_both_have_a_mac():
-    assert st.fingerprints_conflict('Living|aa:bb', 'Bedroom|cc:dd')
-    assert not st.fingerprints_conflict('Living|aa:bb', 'Living|aa:bb')
-    assert not st.fingerprints_conflict('Living|aa:bb', 'Living|')
-    assert not st.fingerprints_conflict('Living|', 'Living|aa:bb')
+    assert st.fingerprints_conflict('Living|00:11:22:33:44:AA', 'Bedroom|00:11:22:33:44:BB')
+    assert not st.fingerprints_conflict('Living|00:11:22:33:44:AA', 'Living|00:11:22:33:44:AA')
+    assert not st.fingerprints_conflict('Living|00:11:22:33:44:AA', 'Living|')
+    assert not st.fingerprints_conflict('Living|', 'Living|00:11:22:33:44:AA')
+
+
+def test_a_renamed_box_keeps_its_id(path):
+    # A new id would leave the old name on the other devices' lists.
+    first, _ = st.box_id(path, 'Kodi|00:11:22:33:44:AA')
+    assert st.box_id(path, 'Bedroom|00:11:22:33:44:AA') == (first, False)
+    assert json.load(open(path, encoding='utf-8'))['box']['fingerprint'] == 'Bedroom|00:11:22:33:44:AA'
 
 
 def test_regenerate_box_id(path):
-    first, _ = st.box_id(path, 'Living|aa:bb')
-    new = st.regenerate_box_id(path, 'Living|aa:bb')
+    first, _ = st.box_id(path, 'Living|00:11:22:33:44:AA')
+    new = st.regenerate_box_id(path, 'Living|00:11:22:33:44:AA')
     assert new != first
-    assert st.box_id(path, 'Living|aa:bb') == (new, False)
+    assert st.box_id(path, 'Living|00:11:22:33:44:AA') == (new, False)
 
 
 def test_fingerprint_does_not_wait_for_the_mac():
@@ -140,8 +147,22 @@ def test_fingerprint_does_not_wait_for_the_mac():
     sleep.assert_not_called()
 
 
+def test_fingerprint_in_another_language_does_not_take_busy_for_a_mac():
+    # Kodi translates the word it answers while the network is not ready.
+    def info(label):
+        return 'Living' if label == 'System.FriendlyName' else 'Bezig'
+    with patch.object(st.xbmc, "getInfoLabel", side_effect=info):
+        assert st.host_fingerprint() == 'Living|'
+
+
+def test_a_stored_translated_busy_keeps_the_id(path):
+    first, _ = st.box_id(path, 'Living|Bezig')
+    assert st.box_id(path, 'Living|00:11:22:33:44:AA') == (first, False)
+    assert st.box_id(path, 'Living|00:11:22:33:44:AA') == (first, False)
+
+
 def test_fingerprint_with_the_mac_known():
     def info(label):
-        return 'Living' if label == 'System.FriendlyName' else 'aa:bb'
+        return 'Living' if label == 'System.FriendlyName' else '00:11:22:33:44:AA'
     with patch.object(st.xbmc, "getInfoLabel", side_effect=info):
-        assert st.host_fingerprint() == 'Living|aa:bb'
+        assert st.host_fingerprint() == 'Living|00:11:22:33:44:AA'

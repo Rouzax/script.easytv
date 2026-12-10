@@ -228,7 +228,7 @@ The clone uses its own random-order shows list, configured under its own setting
 
 ## Multi-Instance Sync Note
 
-If you use [multi-instance sync](multi-instance-sync.md), configure your random-order shows **identically on all devices**. Random-order shows pick a different episode than sequential shows, so mismatched selections will cause devices to disagree on the next episode for affected shows.
+With [multi-instance sync](multi-instance-sync.md) on, every device uses the same random-order list: add or remove a show on one device, and the others follow within about a minute. They also show the same random episode for it. See [Shared Settings](multi-instance-sync.md#shared-settings).
 
 ---
 

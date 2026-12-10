@@ -51,6 +51,8 @@ Scan the QR code with your phone's camera to open the manual there, or type the 
 
 ### Guided Questions
 
+> **Multi-instance sync users:** These settings are shared between devices if **Guided questions** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share).
+
 See [Guided Questions](guided-questions.md) for the full guide to what each question asks, what its modes do, and how presets work.
 
 | Setting | Options | Default | Description |
@@ -96,6 +98,8 @@ Each [clone](clones.md) has its own independent copy of this group: its own mast
 | **Ember** | Red tones |
 | **Nightfall** | Blue tones |
 
+> **Multi-instance sync users:** The theme is shared between devices if **Look and episode list** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share). The icon is not shared.
+
 **Custom icons:** Changes may require a Kodi restart to appear everywhere. Each [clone](clones.md) can have its own icon.
 
 ---
@@ -105,6 +109,8 @@ Each [clone](clones.md) has its own independent copy of this group: its own mast
 *Control which TV shows and episodes EasyTV uses. These settings apply to **both** Browse Mode and Random Playlist.*
 
 ### Show Filter
+
+> **Multi-instance sync users:** These settings, the duration filter and the premiere settings below are shared between devices if **Show filter** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share). The playlist file and the **Smart playlist** choice are not: set them on each device.
 
 | Setting | Options | Default | Description |
 |---------|---------|---------|-------------|
@@ -203,6 +209,8 @@ When either setting is **Only**, the entire list becomes premieres-only. The oth
 
 *Settings for "Show episode list" mode. These apply when browsing your next episodes.*
 
+> **Multi-instance sync users:** These settings are shared between devices if **Look and episode list** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share). Two belong to other groups: **Return to EasyTV after playback** to **Playback prompts**, and **Hide random-order shows** to **Show filter**.
+
 ### Appearance
 
 | Setting | Options | Default | Description |
@@ -254,6 +262,8 @@ Enable these on low-power devices (Raspberry Pi, older Fire TV) for better respo
 ## Random Playlist
 
 *Settings for "Play random playlist" mode. These apply when creating shuffled playlists.*
+
+> **Multi-instance sync users:** These settings are shared between devices if **Random Playlist** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share), except the movie playlist file, which you choose on each device. The settings under Playlist Continuation belong to **Playback prompts**.
 
 ### Basics
 
@@ -345,6 +355,8 @@ The dialog itself always offers both **Generate** and **Stop** buttons. The **If
 
 *These settings work for **all TV shows in Kodi**, not just EasyTV playback.*
 
+> **Multi-instance sync users:** These settings are shared between devices if **Playback prompts** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share).
+
 ### Next Episode Prompt
 
 | Setting | Options | Default | Description |
@@ -407,9 +419,10 @@ See [Advanced Features](auto-generated-playlists.md) for details.
 | Setting | Options | Default | Description |
 |---------|---------|---------|-------------|
 | **Enable multi-instance sync** | On / Off | Off | Share watch progress across multiple Kodi devices via shared MySQL/MariaDB |
+| **Shared settings...** | (button) | (none) | Choose which groups of settings this device shares with your other devices. See [Shared Settings](multi-instance-sync.md#shared-settings) |
 | **Clear sync data...** | (button) | (none) | Delete all shared sync data and reset revision counter |
 
-**Visibility:** "Clear sync data..." only appears when "Enable multi-instance sync" is On.
+**Visibility:** "Shared settings..." and "Clear sync data..." only appear when "Enable multi-instance sync" is On.
 
 **Requirements:** A shared MySQL/MariaDB video database (configured in `advancedsettings.xml`) and the `script.module.pymysql` addon.
 
@@ -455,7 +468,7 @@ Some settings only appear based on other settings:
 | Maximum shows | "Limit shows displayed" is On |
 | Duration min/max | "Enable duration filter" is On |
 | Apply show filter to smart playlists | Episode or TVShow playlists enabled |
-| Clear sync data... | "Enable multi-instance sync" is On |
+| Shared settings..., Clear sync data... | "Enable multi-instance sync" is On |
 
 ---
 

@@ -24,13 +24,14 @@ Logging:
         - sync_state.load_error (WARNING): State file unreadable, treated as not joined
         - sync_state.save_error (WARNING): State file could not be written
         - sync_state.box_regenerated (WARNING): Box id replaced because the
-          fingerprint changed (copied system image or new hardware)
+          MAC address changed (copied system image or new hardware)
     See LOGGING.md for full guidelines.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Optional, Set, Tuple
@@ -42,6 +43,8 @@ from resources.lib.utils import get_logger
 log = get_logger('settings')
 
 STATE_VERSION = 1
+
+_MAC = re.compile(r'[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}')
 
 
 @dataclass
@@ -58,6 +61,8 @@ class SyncState:
     pending: Dict[str, int] = field(default_factory=dict)
     # Setting id -> times its apply was put off (settings screen open).
     deferred: Dict[str, int] = field(default_factory=dict)
+    # Group -> settings changed by joining it, until the user was told.
+    unannounced: Dict[str, int] = field(default_factory=dict)
     # True while this box started without reaching the database and has
     # not received since; random-order picks are not written meanwhile.
     unreconciled: bool = False
@@ -109,7 +114,7 @@ def _from_dict(raw: Any) -> SyncState:
             if isinstance(v, dict) and isinstance(v.get('value'), str) and _is_int(v.get('rev'))}
     if _is_int(raw.get('last_applied_rev')):
         state.last_applied_rev = raw['last_applied_rev']
-    for name in ('pending', 'deferred'):
+    for name in ('pending', 'deferred', 'unannounced'):
         value = raw.get(name)
         if isinstance(value, dict):
             setattr(state, name, {k: v for k, v in value.items() if _is_int(v)})
@@ -159,20 +164,25 @@ def host_fingerprint() -> str:
     in a later check.
     """
     name = xbmc.getInfoLabel('System.FriendlyName')
-    mac = xbmc.getInfoLabel('Network.MacAddress')
-    return f"{name}|{mac if mac != 'Busy' else ''}"
+    return f"{name}|{_mac(xbmc.getInfoLabel('Network.MacAddress'))}"
+
+
+def _mac(text: str) -> str:
+    """The MAC address at the end of a text, or '' (Kodi translates 'Busy')."""
+    mac = text.rpartition('|')[2]
+    return mac if _MAC.fullmatch(mac) else ''
 
 
 def fingerprints_conflict(stored: str, current: str) -> bool:
     """
     Whether two fingerprints belong to different boxes.
 
-    One without a MAC (the network was not ready yet) cannot tell another
-    box from this one, so it never conflicts.
+    The MAC address decides: the same box under a new name is still that
+    box. Without a MAC (the network was not ready yet) another box cannot
+    be told from this one, so it never conflicts.
     """
-    if stored.endswith('|') or current.endswith('|'):
-        return False
-    return stored != current
+    stored_mac, current_mac = _mac(stored), _mac(current)
+    return bool(stored_mac and current_mac) and stored_mac != current_mac
 
 
 def _store_box(path: str, data: Dict[str, Any], fingerprint: str,
@@ -188,7 +198,7 @@ def box_id(path: str, fingerprint: str) -> Tuple[str, bool]:
     """
     This box's id and whether it was just replaced.
 
-    A stored id whose fingerprint differs belongs to another box (a copied
+    A stored id with another MAC address belongs to another box (a copied
     system image) or to replaced hardware, so a new id is made. A
     fingerprint without a MAC cannot tell those apart and keeps the id.
     """
@@ -202,7 +212,7 @@ def box_id(path: str, fingerprint: str) -> Tuple[str, bool]:
         stored = stored if isinstance(stored, str) else ''
         if not fingerprints_conflict(stored, fingerprint):
             if stored != fingerprint and not fingerprint.endswith('|'):
-                # The first start had no MAC: record the full fingerprint.
+                # The first start had no MAC, or the box was renamed.
                 _store_box(path, data, fingerprint, box['id'])
             return box['id'], False
         new_id = _store_box(path, data, fingerprint)

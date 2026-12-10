@@ -62,6 +62,31 @@ def test_old_format_migration_goes_through_the_hook(hook_log):
     assert hook_log == [('random_order_shows', "{'7': 'Kept'}", {})]
 
 
+def test_selection_cleanup_goes_through_local_write_with_moves(hook_log):
+    values = {'selection': "{'5': 'Moved', '6': 'Gone'}"}
+    with patch.object(svc, 'json_query', return_value=_library((9, 'Moved'))), \
+            patch.object(svc, 'init_display_settings'):
+        svc.validate_show_selections({9}, addon=_addon(values), logger=MagicMock())
+    assert hook_log == [('selection', "{'9': 'Moved'}", {'5': '9'})]
+    assert values['selection'] == "{'9': 'Moved'}"
+
+
+def test_init_display_settings_writes_genre_mirrors():
+    values = {'guided_preset_genres': '["Drama", "Sci-Fi"]', 'guided_preset_ignore_genres': 'none',
+              'guided_preset_ignore_genres_display': 'Horror'}
+    svc.init_display_settings(_addon(values))
+    assert values['guided_preset_genres_display'] == 'Drama, Sci-Fi'
+    assert values['guided_preset_ignore_genres_display'] == '-'
+
+
+def test_init_display_settings_writes_only_what_changed():
+    values = {}
+    svc.init_display_settings(_addon(values))
+    addon = _addon(values)
+    svc.init_display_settings(addon)
+    addon.setSetting.assert_not_called()
+
+
 # --- load_settings in received mode ----------------------------------------
 
 def _all_settings(values):

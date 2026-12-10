@@ -44,8 +44,6 @@ from resources.lib.constants import (
     CONTEXT_TOGGLE_MULTISELECT,
     CONTEXT_TOGGLE_WATCHED,
     CONTEXT_UPDATE_LIBRARY,
-    SETTING_THEME,
-    THEME_COLORS,
 )
 from resources.lib.utils import get_logger, lang
 
@@ -119,10 +117,7 @@ class ContextMenuWindow(xbmcgui.WindowXMLDialog):
 
         # Get theme accent color for focused button text ($INFO doesn't
         # resolve in WindowXMLDialog focusedcolor, so we set it via Python)
-        import xbmcaddon
-        theme = xbmcaddon.Addon().getSetting(SETTING_THEME) or '0'
-        colors = THEME_COLORS.get(theme, THEME_COLORS['0'])
-        focused_color = colors['EasyTV.Accent']
+        focused_color = ui.theme_colors()['EasyTV.Accent']
 
         if self._multiselect:
             # Multiselect mode - show options for selection

@@ -34,13 +34,13 @@
 
 			<!-- Group 1.2: Guided questions -->
 			<group id="guided" label="32750">
-				<setting id="guided_enabled" type="boolean" label="32751" help="32752">
+				<setting id="guided_enabled" type="boolean" label="32751" help="32892">
 					<level>0</level>
 					<default>false</default>
 					<control type="toggle" />
 				</setting>
 
-				<setting id="guided_ignore_genre_mode" type="integer" label="32793" help="32794">
+				<setting id="guided_ignore_genre_mode" type="integer" label="32793" help="32893">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -56,7 +56,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_preset_ignore_genres_action" type="action" label="32805" help="32806">
+				<setting id="guided_preset_ignore_genres_action" type="action" label="32805" help="32899">
 					<level>0</level>
 					<dependencies>
 						<dependency type="visible" setting="guided_enabled">true</dependency>
@@ -79,7 +79,7 @@
 					<control type="edit" format="string" />
 				</setting>
 
-				<setting id="guided_genre_mode" type="integer" label="32795" help="32796">
+				<setting id="guided_genre_mode" type="integer" label="32795" help="32894">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -95,7 +95,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_preset_genres_action" type="action" label="32807" help="32808">
+				<setting id="guided_preset_genres_action" type="action" label="32807" help="32900">
 					<level>0</level>
 					<dependencies>
 						<dependency type="visible" setting="guided_enabled">true</dependency>
@@ -118,7 +118,7 @@
 					<control type="edit" format="string" />
 				</setting>
 
-				<setting id="guided_length_mode" type="integer" label="32797" help="32798">
+				<setting id="guided_length_mode" type="integer" label="32797" help="32895">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -134,7 +134,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_preset_length" type="integer" label="32809" help="32810">
+				<setting id="guided_preset_length" type="integer" label="32809" help="32901">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -152,7 +152,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_era_mode" type="integer" label="32799" help="32800">
+				<setting id="guided_era_mode" type="integer" label="32799" help="32896">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -168,7 +168,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_preset_recency_years" type="integer" label="32811" help="32812">
+				<setting id="guided_preset_recency_years" type="integer" label="32811" help="32902">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -183,7 +183,7 @@
 					<control type="slider" format="integer" />
 				</setting>
 
-				<setting id="guided_rating_mode" type="integer" label="32801" help="32802">
+				<setting id="guided_rating_mode" type="integer" label="32801" help="32897">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -199,7 +199,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_preset_rating" type="integer" label="32813" help="32814">
+				<setting id="guided_preset_rating" type="integer" label="32813" help="32903">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -216,7 +216,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_depth_mode" type="integer" label="32803" help="32804">
+				<setting id="guided_depth_mode" type="integer" label="32803" help="32898">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -232,7 +232,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_preset_depth" type="integer" label="32815" help="32816">
+				<setting id="guided_preset_depth" type="integer" label="32815" help="32904">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -249,7 +249,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="guided_remember_answers" type="boolean" label="32765" help="32766">
+				<setting id="guided_remember_answers" type="boolean" label="32765" help="32905">
 					<level>1</level>
 					<default>true</default>
 					<dependencies>
@@ -258,7 +258,7 @@
 					<control type="toggle" />
 				</setting>
 
-				<setting id="guided_show_counts" type="boolean" label="32767" help="32768">
+				<setting id="guided_show_counts" type="boolean" label="32767" help="32906">
 					<level>1</level>
 					<default>true</default>
 					<dependencies>
@@ -269,7 +269,7 @@
 			</group>
 
 			<group id="appearance" label="32555">
-				<setting id="theme" type="integer" label="32720" help="32721">
+				<setting id="theme" type="integer" label="32720" help="32860">
 					<level>0</level>
 					<default>0</default>
 					<constraints>
@@ -307,13 +307,13 @@
 		<category id="shows" label="32541" help="32546">
 			<!-- Group 2.1: Show Filter -->
 			<group id="filter" label="32552">
-				<setting id="filter_enabled" type="boolean" label="32504" help="32401">
+				<setting id="filter_enabled" type="boolean" label="32504" help="32866">
 					<level>0</level>
 					<default>false</default>
 					<control type="toggle" />
 				</setting>
 
-				<setting id="populate_by" type="integer" label="32505" help="32402">
+				<setting id="populate_by" type="integer" label="32505" help="32867">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -328,7 +328,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="select_shows" type="action" label="32508" help="32403">
+				<setting id="select_shows" type="action" label="32508" help="32868">
 					<level>0</level>
 					<dependencies>
 						<dependency type="visible" setting="filter_enabled">true</dependency>
@@ -392,7 +392,7 @@
 					<control type="edit" format="string" />
 				</setting>
 
-				<setting id="premieres" type="integer" label="32514" help="32407">
+				<setting id="premieres" type="integer" label="32514" help="32869">
 					<level>1</level>
 					<default>1</default>
 					<constraints>
@@ -405,7 +405,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="season_premieres" type="integer" label="32610" help="32611">
+				<setting id="season_premieres" type="integer" label="32610" help="32870">
 					<level>1</level>
 					<default>1</default>
 					<constraints>
@@ -427,13 +427,13 @@
 
 			<!-- Group 2.2: Episode Duration Filter -->
 			<group id="duration" label="32629">
-				<setting id="duration_filter_enabled" type="boolean" label="32630" help="32633">
+				<setting id="duration_filter_enabled" type="boolean" label="32630" help="32871">
 					<level>1</level>
 					<default>false</default>
 					<control type="toggle" />
 				</setting>
 
-				<setting id="duration_min" type="integer" label="32631" help="32634">
+				<setting id="duration_min" type="integer" label="32631" help="32872">
 					<level>1</level>
 					<default>0</default>
 					<dependencies>
@@ -447,7 +447,7 @@
 					<control type="slider" format="integer" />
 				</setting>
 
-				<setting id="duration_max" type="integer" label="32632" help="32635">
+				<setting id="duration_max" type="integer" label="32632" help="32873">
 					<level>1</level>
 					<default>0</default>
 					<dependencies>
@@ -464,7 +464,7 @@
 
 			<!-- Group 2.3: Watch Order (shuffle-friendly shows) -->
 			<group id="watch_order" label="32591" help="32597">
-				<setting id="select_random_order_shows" type="action" label="32513" help="32406">
+				<setting id="select_random_order_shows" type="action" label="32513" help="32859">
 					<level>0</level>
 					<data>RunScript(script.easytv,selector,random_order_shows)</data>
 					<control type="button" format="action">
@@ -487,7 +487,7 @@
 		<category id="episodelist" label="32590" help="32547">
 			<!-- Group 3.1: Appearance -->
 			<group id="appearance" label="32555">
-				<setting id="view_style" type="integer" label="32515" help="32408">
+				<setting id="view_style" type="integer" label="32515" help="32861">
 					<level>0</level>
 					<default>0</default>
 					<constraints>
@@ -502,13 +502,13 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="skin_return" type="boolean" label="32076" help="32409">
+				<setting id="skin_return" type="boolean" label="32076" help="32888">
 					<level>1</level>
 					<default>true</default>
 					<control type="toggle" />
 				</setting>
 
-				<setting id="excl_random_order_shows" type="boolean" label="32518" help="32412">
+				<setting id="excl_random_order_shows" type="boolean" label="32518" help="32874">
 					<level>1</level>
 					<default>false</default>
 					<control type="toggle" />
@@ -517,7 +517,7 @@
 
 			<!-- Group 3.2: Sorting -->
 			<group id="sorting" label="32556">
-				<setting id="sort_by" type="integer" label="32516" help="32410">
+				<setting id="sort_by" type="integer" label="32516" help="32862">
 					<level>0</level>
 					<default>1</default>
 					<constraints>
@@ -534,7 +534,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="sort_reverse" type="boolean" label="32517" help="32411">
+				<setting id="sort_reverse" type="boolean" label="32517" help="32863">
 					<level>1</level>
 					<default>false</default>
 					<control type="toggle" />
@@ -543,13 +543,13 @@
 
 			<!-- Group 3.3: Performance -->
 			<group id="performance" label="32557">
-				<setting id="limit_shows" type="boolean" label="32519" help="32413">
+				<setting id="limit_shows" type="boolean" label="32519" help="32864">
 					<level>1</level>
 					<default>false</default>
 					<control type="toggle" />
 				</setting>
 
-				<setting id="window_length" type="integer" label="32520" help="32414">
+				<setting id="window_length" type="integer" label="32520" help="32865">
 					<level>1</level>
 					<default>10</default>
 					<dependencies>
@@ -571,7 +571,7 @@
 		<category id="playlist" label="32543" help="32548">
 			<!-- Group 4.1: Basics -->
 			<group id="basics" label="32593">
-				<setting id="playlist_content" type="integer" label="32579" help="32435">
+				<setting id="playlist_content" type="integer" label="32579" help="32875">
 					<level>0</level>
 					<default>0</default>
 					<constraints>
@@ -584,7 +584,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="length" type="integer" label="32521" help="32415">
+				<setting id="length" type="integer" label="32521" help="32876">
 					<level>0</level>
 					<default>5</default>
 					<constraints>
@@ -595,7 +595,7 @@
 					<control type="slider" format="integer" />
 				</setting>
 
-				<setting id="multiple_shows" type="boolean" label="32522" help="32416">
+				<setting id="multiple_shows" type="boolean" label="32522" help="32877">
 					<level>1</level>
 					<default>false</default>
 					<dependencies>
@@ -604,7 +604,7 @@
 					<control type="toggle" />
 				</setting>
 
-				<setting id="multiple_shows_uniform" type="integer" label="32228" help="32231">
+				<setting id="multiple_shows_uniform" type="integer" label="32228" help="32878">
 					<level>1</level>
 					<default>0</default>
 					<dependencies>
@@ -623,7 +623,7 @@
 
 			<!-- Group 4.2: Content Options (TV and Movie settings) -->
 			<group id="content_options" label="32583">
-				<setting id="episode_selection" type="integer" label="32596" help="32436">
+				<setting id="episode_selection" type="integer" label="32596" help="32879">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -639,7 +639,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="unwatched_ratio" type="integer" label="32608" help="32609">
+				<setting id="unwatched_ratio" type="integer" label="32608" help="32880">
 					<level>1</level>
 					<default>50</default>
 					<dependencies>
@@ -654,7 +654,7 @@
 					<control type="slider" format="percentage" />
 				</setting>
 
-				<setting id="start_partials_tv" type="boolean" label="32621" help="32622">
+				<setting id="start_partials_tv" type="boolean" label="32621" help="32881">
 					<level>1</level>
 					<default>true</default>
 					<dependencies>
@@ -663,7 +663,7 @@
 					<control type="toggle" />
 				</setting>
 
-				<setting id="resume_partials_tv" type="boolean" label="32623" help="32624">
+				<setting id="resume_partials_tv" type="boolean" label="32623" help="32882">
 					<level>1</level>
 					<default>true</default>
 					<dependencies>
@@ -672,7 +672,7 @@
 					<control type="toggle" />
 				</setting>
 
-				<setting id="start_partials_movies" type="boolean" label="32625" help="32626">
+				<setting id="start_partials_movies" type="boolean" label="32625" help="32883">
 					<level>1</level>
 					<default>true</default>
 					<dependencies>
@@ -681,7 +681,7 @@
 					<control type="toggle" />
 				</setting>
 
-				<setting id="resume_partials_movies" type="boolean" label="32627" help="32628">
+				<setting id="resume_partials_movies" type="boolean" label="32627" help="32884">
 					<level>1</level>
 					<default>true</default>
 					<dependencies>
@@ -690,7 +690,7 @@
 					<control type="toggle" />
 				</setting>
 
-				<setting id="movie_selection" type="integer" label="32523" help="32420">
+				<setting id="movie_selection" type="integer" label="32523" help="32885">
 					<level>0</level>
 					<default>0</default>
 					<dependencies>
@@ -706,7 +706,7 @@
 					<control type="spinner" format="string" />
 				</setting>
 
-				<setting id="movies_random_start" type="boolean" label="32524" help="32421">
+				<setting id="movies_random_start" type="boolean" label="32524" help="32886">
 					<level>1</level>
 					<default>false</default>
 					<dependencies>
@@ -737,7 +737,7 @@
 					<control type="edit" format="string" />
 				</setting>
 
-				<setting id="movie_chance" type="integer" label="32525" help="32422">
+				<setting id="movie_chance" type="integer" label="32525" help="32887">
 					<level>2</level>
 					<default>25</default>
 					<dependencies>
@@ -763,13 +763,13 @@
 
 			<!-- Group 4.4: Playlist Continuation -->
 			<group id="continuation" label="32612">
-				<setting id="playlist_continuation" type="boolean" label="32613" help="32614">
+				<setting id="playlist_continuation" type="boolean" label="32613" help="32889">
 					<level>1</level>
 					<default>false</default>
 					<control type="toggle" />
 				</setting>
 
-				<setting id="playlist_continuation_duration" type="integer" label="32615" help="32616">
+				<setting id="playlist_continuation_duration" type="integer" label="32615" help="32890">
 					<level>1</level>
 					<default>20</default>
 					<dependencies>
@@ -783,7 +783,7 @@
 					<control type="slider" format="integer" />
 				</setting>
 
-				<setting id="playlist_continuation_default_action" type="integer" label="32644" help="32645">
+				<setting id="playlist_continuation_default_action" type="integer" label="32644" help="32891">
 					<level>1</level>
 					<default>0</default>
 					<dependencies>
@@ -919,6 +919,17 @@
 					<control type="toggle" />
 				</setting>
 
+				<setting id="shared_settings" type="action" label="32828" help="32829">
+					<level>2</level>
+					<dependencies>
+						<dependency type="visible" setting="multi_instance_sync">true</dependency>
+					</dependencies>
+					<data>RunScript(script.easytv,shared_settings)</data>
+					<control type="button" format="action">
+						<close>true</close>
+					</control>
+				</setting>
+
 				<setting id="clear_sync_data" type="action" label="32703" help="32704">
 					<level>2</level>
 					<dependencies>
@@ -984,6 +995,38 @@
 					<level>4</level>
 					<default>none</default>
 					<control type="edit" format="string" />
+				</setting>
+
+				<!-- Which optional setting groups this device shares; changed in the
+				     Shared settings window only. -->
+				<setting id="sync_group_look" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_filter" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_playlist" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_prompts" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_guided" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
 				</setting>
 			</group>
 		</category>

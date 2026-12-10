@@ -1,4 +1,5 @@
 """Tests for resources/lib/data/shared_db.py — get_tracked_show_ids."""
+import re
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -1097,7 +1098,10 @@ class TestSettingsTables:
         assert "CREATE TABLE IF NOT EXISTS etv_shared_settings" in sql
         assert "CREATE TABLE IF NOT EXISTS etv_sync_boxes" in sql
         assert "INSERT IGNORE INTO etv_sync_metadata" in sql
-        assert "'settings_rev', 0" in sql
+        # Above the rows that are there: an older backup put back over this
+        # database can take the counter away and leave the rows.
+        assert ("SELECT 'settings_rev', COALESCE(MAX(rev), 0) FROM etv_shared_settings"
+                in re.sub(r"\s+", " ", sql))
         assert "'epoch'" in sql
         assert db._settings_tables_ready is True
 
@@ -1206,6 +1210,67 @@ class TestSettingsTables:
         db, conn, cursor = _settings_db()
         cursor.fetchall.return_value = [("settings_rev", 14, None), ("epoch", 0, "abc")]
         assert db.get_settings_meta() == (14, "abc")
+
+    def test_creates_box_groups_table(self):
+        db, conn, cursor = _recording_db()
+        db._create_settings_tables()
+        assert "CREATE TABLE IF NOT EXISTS etv_sync_box_groups" in " ".join(_sql(cursor))
+
+    def test_clear_all_data_empties_box_groups(self):
+        db, conn, cursor = _settings_db()
+        db.clear_all_data()
+        assert "DELETE FROM etv_sync_box_groups" in _sql(cursor)
+
+    def test_box_groups_replace_this_boxs_rows(self):
+        db, conn, cursor = _settings_db()
+        order = _events(conn, cursor)
+        db.set_box_groups("box-a", ["tracking", "look"])
+        body = order[order.index("COMMIT") + 1:]
+        assert body[0].startswith("DELETE FROM etv_sync_box_groups WHERE box_id = %s")
+        assert all(s.startswith("INSERT INTO etv_sync_box_groups") for s in body[1:-1])
+        assert body[-1] == "COMMIT"
+        inserted = [c.args[1] for c in cursor.execute.call_args_list if "INSERT" in c.args[0]]
+        assert inserted == [("box-a", "tracking"), ("box-a", "look")]
+
+    def test_box_groups_failure_rolls_back(self):
+        db, conn, cursor = _settings_db()
+        cursor.execute.side_effect = _DbError(1205, "lock wait timeout")
+        with pytest.raises(_DbError):
+            db.set_box_groups("box-a", ["look"])
+        conn.rollback.assert_called()
+
+    def _devices(self, rows):
+        db, conn, cursor = _settings_db()
+        cursor.fetchall.return_value = rows
+        return db.get_devices(), cursor
+
+    def test_devices_carry_names_and_groups(self):
+        devices, _ = self._devices([
+            ("a", "Living room|AA:BB", "look"), ("a", "Living room|AA:BB", "tracking"),
+            ("b", "Bedroom|", None)])
+        assert devices == [("a", "Living room", frozenset({"look", "tracking"})),
+                           ("b", "Bedroom", frozenset())]
+
+    def test_device_names_are_cleaned(self):
+        names = [d.name for d in self._devices([
+            ("a", "A|B\x00\nC|AA:BB", None), ("b", "x" * 255, None), ("c", None, None),
+            ("d", " |AA", None), ("e", "bad\ud800name|", None)])[0]]
+        assert names == ["A|BC", "x" * 64, "Kodi", "Kodi (2)", "badname"]
+
+    def test_duplicate_device_names_are_numbered(self):
+        names = [d.name for d in self._devices([
+            ("a", "Kodi|1", None), ("b", "Den|2", None), ("c", "Kodi|3", None),
+            ("d", "Kodi|4", None)])[0]]
+        assert names == ["Kodi", "Den", "Kodi (2)", "Kodi (3)"]
+
+    def test_unknown_groups_are_ignored(self):
+        devices, _ = self._devices([("a", "Den|1", "look"), ("a", "Den|1", "x'; DROP")])
+        assert devices[0].groups == frozenset({"look"})
+
+    def test_devices_unseen_for_30_days_are_not_listed(self):
+        _, cursor = self._devices([])
+        sql, params = cursor.execute.call_args.args
+        assert "last_seen >" in sql and "INTERVAL %s DAY" in sql and params == (30,)
 
     def test_touch_box_upserts(self):
         db, conn, cursor = _settings_db()

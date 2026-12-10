@@ -72,8 +72,6 @@ from resources.lib.constants import (
     SELECTOR_LIST,
     SELECTOR_SAVE,
     SELECTOR_SEARCH,
-    SETTING_THEME,
-    THEME_COLORS,
 )
 from resources.lib.data.queries import get_playlist_files_query
 from resources.lib.utils import get_logger, json_query, lang
@@ -314,11 +312,7 @@ class CountdownDialog(xbmcgui.WindowXMLDialog):
 
         # Get theme colors for button styling ($INFO doesn't resolve in
         # WindowXMLDialog focusedcolor, so we set it via Python)
-        import xbmcaddon
-        addon = xbmcaddon.Addon(self._addon_id) if self._addon_id else xbmcaddon.Addon()
-        theme = addon.getSetting(SETTING_THEME) or '0'
-        colors = THEME_COLORS.get(theme, THEME_COLORS['0'])
-        focused_color = colors['EasyTV.ButtonTextFocused']
+        focused_color = ui.theme_colors(self._addon_id)['EasyTV.ButtonTextFocused']
 
         # Set message label
         cast(xbmcgui.ControlLabel, self.getControl(COUNTDOWN_MESSAGE)).setLabel(self._message)
@@ -461,11 +455,7 @@ class ConfirmDialog(xbmcgui.WindowXMLDialog):
 
     def onInit(self) -> None:
         """Initialize dialog controls and set labels."""
-        import xbmcaddon
-        addon = xbmcaddon.Addon(self._addon_id) if self._addon_id else xbmcaddon.Addon()
-        theme = addon.getSetting(SETTING_THEME) or '0'
-        colors = THEME_COLORS.get(theme, THEME_COLORS['0'])
-        focused_color = colors['EasyTV.ButtonTextFocused']
+        focused_color = ui.theme_colors(self._addon_id)['EasyTV.ButtonTextFocused']
 
         cast(xbmcgui.ControlLabel, self.getControl(CONFIRM_HEADING)).setLabel(
             self._heading)
@@ -746,11 +736,7 @@ class ShowSelectorDialog(xbmcgui.WindowXMLDialog):
 
     def onInit(self) -> None:
         """Initialize dialog controls and populate the list."""
-        import xbmcaddon
-        addon = xbmcaddon.Addon(self._addon_id) if self._addon_id else xbmcaddon.Addon()
-        theme = addon.getSetting(SETTING_THEME) or '0'
-        colors = THEME_COLORS.get(theme, THEME_COLORS['0'])
-        focused_color = colors['EasyTV.ButtonTextFocused']
+        focused_color = ui.theme_colors(self._addon_id)['EasyTV.ButtonTextFocused']
 
         # Heading
         cast(xbmcgui.ControlLabel, self.getControl(SELECTOR_HEADING)).setLabel(
