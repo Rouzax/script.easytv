@@ -25,6 +25,16 @@ EasyTV organizes settings into six categories:
 
 *The fundamental choice: what happens when you launch EasyTV.*
 
+### Manual and Help
+
+The first entry in the settings, in EasyTV and in every clone.
+
+| Setting | Options | Default | Description |
+|---------|---------|---------|-------------|
+| **Manual and help** | (button) | (none) | Opens a window with a QR code and the address of this manual |
+
+Scan the QR code with your phone's camera to open the manual there, or type the address shown under it into a browser. **Close** (or Back) returns to the settings.
+
 ### On Launch
 
 | Setting | Options | Default | Description |

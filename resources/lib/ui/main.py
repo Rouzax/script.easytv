@@ -390,6 +390,15 @@ def _handle_special_modes(mode, addon, log, addon_name='EasyTV'):
             f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
         )
 
+    elif mode == 'manual':
+        log.debug("Manual and help mode")
+        from resources.lib.ui import help_window
+        addon_id = addon.getAddonInfo('id')
+        help_window.show_help(addon_id)
+        xbmc.executebuiltin(
+            f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
+        )
+
     elif mode == 'dialog_preview':
         log.debug("Dialog preview mode")
         try:
