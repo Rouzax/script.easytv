@@ -133,9 +133,20 @@ def _current(group: str, local: Mapping[str, str], labels: Labels, text: Text) -
             for key in GROUPS[group]]
 
 
+def shared_elsewhere(group: str, devices: Sequence[Device], this_box: str) -> bool:
+    """Whether another device has the group on, so its values are in use."""
+    return any(group in d.groups for d in devices if d.box_id != this_box)
+
+
 def change_for(group: str, active: Sequence[str], shared: Optional[SharedRows],
-               local: Mapping[str, str], labels: Labels, text: Text) -> Change:
-    """What to show, and offer, when the user selects a group."""
+               elsewhere: bool, local: Mapping[str, str], labels: Labels, text: Text) -> Change:
+    """
+    What to show, and offer, when the user selects a group.
+
+    ``shared`` is None while the database is unreachable; ``elsewhere`` says
+    whether another device has the group on. Without one, values left in the
+    database are not used (see SharedSettings._own_values_win).
+    """
     heading = text(GROUP_NAME_IDS[group])
     now = (text(32836), '')
     if group == TRACKING:
@@ -145,7 +156,7 @@ def change_for(group: str, active: Sequence[str], shared: Optional[SharedRows],
     if group in active:
         return Change(heading, text(32843), _current(group, local, labels, text), now,
                       text(32839), False)
-    if not shared:
+    if not shared or not elsewhere:
         return Change(heading, text(32841), _current(group, local, labels, text), now,
                       text(32838), True)
     lines = preview(group, shared, local, labels, text)

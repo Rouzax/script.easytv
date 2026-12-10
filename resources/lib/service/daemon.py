@@ -196,7 +196,7 @@ from resources.lib.service.settings import (
     load_settings,
     validate_show_selections,
 )
-from resources.lib.service.shared_settings import STATUS_UNREACHABLE, SharedSettings
+from resources.lib.service.shared_settings import SharedSettings
 from resources.lib.utils import (
     StructuredLogger,
     get_bool_setting,
@@ -1352,8 +1352,7 @@ class ServiceDaemon:
         state, waiting = self._shared_settings.status()
         self._window.setProperty(PROP_SYNC_STATE, state)
         self._window.setProperty(PROP_SYNC_WAITING, str(waiting))
-        if state != STATUS_UNREACHABLE:
-            self._window.setProperty(PROP_SYNC_CHECKED, time.strftime('%H:%M'))
+        self._window.setProperty(PROP_SYNC_CHECKED, self._shared_settings.checked)
         box, groups = self._shared_settings.sharing()
         self._window.setProperty(PROP_SYNC_BOX, box)
         self._window.setProperty(PROP_SYNC_GROUPS, ','.join(groups))
@@ -1376,6 +1375,8 @@ class ServiceDaemon:
 
     def _stop_settings_sync(self) -> None:
         set_local_write_hook(None)
+        if self._shared_settings is not None:
+            self._shared_settings.stop()
         self._shared_settings = None
         for prop in (PROP_SYNC_STATE, PROP_SYNC_CHECKED, PROP_SYNC_WAITING,
                      PROP_SYNC_BOX, PROP_SYNC_GROUPS):

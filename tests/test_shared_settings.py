@@ -6,6 +6,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from resources.lib.constants import PROP_SYNC_APPLYING
+from resources.lib.data.settings_sync import GROUPS
+from resources.lib.data.shared_db import Device
 from resources.lib.service import shared_settings as mod
 from resources.lib.service.shared_settings import ADDON_ID, SharedSettings
 from resources.lib.service.sync_state import load_sync_state
@@ -25,7 +27,9 @@ class FakeDB:
         self.fail = False
         self.boxes = {}
         self.writes = []
+        # Another device that shares every group, unless a test says otherwise.
         self.box_groups = {}
+        self.other_groups = list(GROUPS)
         self.calls = []
         self.database_name = 'easytv_db'
 
@@ -89,6 +93,11 @@ class FakeDB:
         self._check()
         self.box_groups[box_id] = list(groups)
 
+    def get_devices(self):
+        self._check()
+        return [Device(b, 'Box', frozenset(g)) for b, g in
+                {**self.box_groups, 'other': self.other_groups}.items()]
+
 
 class Store:
     """One box's settings.xml as seen through fresh Addon objects."""
@@ -120,7 +129,7 @@ class Box:
         self.marker_during_set = []
         self.notify = MagicMock()
         self.path = str(tmp_path / f"state_{name}.json")
-        self.fp = f"Box {name}|aa:{name}"
+        self.fp = f"Box {name}|00:11:22:33:44:{ord(name):02X}"
         real_factory = self.store.factory
 
         def factory():
@@ -209,7 +218,7 @@ def test_registered_box_with_other_fingerprint_regenerates(db, tmp_path):
     box = Box(db, tmp_path)
     box.start()
     first = next(iter(db.boxes))
-    db.boxes[first] = 'Another box|bb'
+    db.boxes[first] = 'Another box|00:11:22:33:44:FF'
     box2 = Box(db, tmp_path)
     with patch.object(mod, 'log') as log:
         box2.start()
@@ -236,7 +245,7 @@ def test_start_before_the_network_is_ready_keeps_box_id(db, tmp_path):
     slow.fp = 'Box a|'
     with patch.object(mod, 'log') as log:
         slow.start()
-    assert db.boxes == {box.sync._box_id: 'Box a|aa:a'}
+    assert db.boxes == {box.sync._box_id: 'Box a|00:11:22:33:44:61'}
     assert slow.sync._box_id == box.sync._box_id
     assert not log.warning.called
 
@@ -250,12 +259,12 @@ def test_identity_checked_in_a_later_check_once_the_mac_is_known(db, tmp_path):
     copy.fp = 'Box b|'
     copy.start()
     assert copy.sync._box_id == first.sync._box_id
-    with patch.object(mod, 'host_fingerprint', return_value='Box b|aa:b') as fp, \
+    with patch.object(mod, 'host_fingerprint', return_value='Box b|00:11:22:33:44:62') as fp, \
             patch.object(mod, 'log'):
         copy.sync.check()
         copy.sync.check()
     assert copy.sync._box_id != first.sync._box_id
-    assert db.boxes[copy.sync._box_id] == 'Box b|aa:b'
+    assert db.boxes[copy.sync._box_id] == 'Box b|00:11:22:33:44:62'
     assert fp.call_count == 1
 
 
@@ -741,6 +750,105 @@ def test_switching_a_group_on_joins_it(db, tmp_path):
     assert box.state.snapshot['theme'] == {'value': '2', 'rev': rev}
     box.notify.assert_called_once_with('look', 1)
     assert ('theme', '0') not in [(k, v) for k, v, *_ in db.writes]
+
+
+def test_join_keeps_own_values_when_no_other_device_shares_the_group(db, tmp_path):
+    # Rows stay after the last device left the group; nobody uses them.
+    db.other_groups = ['tracking']
+    box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
+    _switch(box, False)
+    box.store.values['theme'] = '3'
+    box.sync.on_local_change()
+    assert _switch(box, True) == []
+    assert box.store.values['theme'] == '3'
+    assert db.rows[(ADDON_ID, 'theme')][0] == '3'
+    box.notify.assert_not_called()
+    assert [k for k, *_ in db.writes] == ['theme']  # equal rows are left alone
+    assert box.sync.check() == []
+
+
+def test_join_takes_a_row_another_device_writes_meanwhile(db, tmp_path):
+    db.other_groups = ['tracking']
+    db.put('theme', '1')
+    box = _joined(db, tmp_path, **LOOK)
+    real = db.write_setting
+
+    def beaten(addon_id, key, *args, **kwargs):
+        if key == 'theme':
+            db.put('theme', '2')
+        return real(addon_id, key, *args, **kwargs)
+    with patch.object(db, 'write_setting', beaten):
+        _switch(box, True)
+    assert box.store.values['theme'] == '2' and db.rows[(ADDON_ID, 'theme')][0] == '2'
+
+
+def test_tracking_always_takes_the_shared_values(db, tmp_path):
+    db.other_groups = []
+    db.put(PS, 'true')
+    box = Box(db, tmp_path)
+    box.start()
+    assert box.store.values[PS] == 'true'
+
+
+def test_applied_keys_are_reported_when_a_later_step_fails(db, tmp_path):
+    # Without this the settings callback treats the received list as the
+    # user's own edit, and this box picks new episodes for it.
+    box = _joined(db, tmp_path, **LOOK)
+    db.put(RO, d(4))
+    box.store.values['sync_group_look'] = 'true'
+    with patch.object(db, 'get_devices', side_effect=ConnectionError("gone")), \
+            patch.object(mod, 'log'):
+        assert box.sync.check() == [RO]
+    assert box.sync.check() == []
+
+
+def test_failed_send_is_not_reported_as_connected(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.store.values[PS] = 'true'
+    with patch.object(db, 'write_setting', side_effect=ConnectionError("gone")), \
+            patch.object(mod, 'log'):
+        box.sync.on_local_change()
+    assert box.sync.status()[0] == 'unreachable'
+
+
+def test_checked_is_the_time_of_the_last_contact(db, tmp_path):
+    db.fail = True
+    box = Box(db, tmp_path)
+    with patch.object(mod, 'log'), patch.object(mod.time, 'strftime', return_value='21:04'):
+        box.start()
+        assert box.sync.checked == ''
+        db.fail = False
+        box.sync.check()
+    assert box.sync.checked == '21:04'
+    with patch.object(mod.time, 'strftime', return_value='21:05'):
+        box.sync.on_local_change()  # nothing changed, so nothing was asked
+    assert box.sync.checked == '21:04'
+
+
+def test_a_replaced_id_lists_its_groups(db, tmp_path):
+    box = Box(db, tmp_path)
+    name, _, mac = box.fp.partition('|')
+    box.fp = f'{name}|'
+    box.start()
+    old = next(iter(db.box_groups))
+    with open(box.path, encoding='utf-8') as f:
+        data = json.load(f)
+    data['box']['fingerprint'] = f'{name}|00:11:22:33:44:FF'  # copied from another box
+    with open(box.path, 'w', encoding='utf-8') as f:
+        json.dump(data, f)
+    with patch.object(mod, 'host_fingerprint', return_value=f'{name}|{mac}'):
+        box.sync.check()
+    ident = box.sync.sharing()[0]
+    assert ident != old and db.box_groups[ident] == ['tracking']
+
+
+def test_stop_takes_the_box_off_the_other_devices_lists(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.sync.stop()
+    assert list(db.box_groups.values()) == [[]]
+    db.fail = True
+    with patch.object(mod, 'log'):
+        box.sync.stop()  # never raises
 
 
 def test_sharing_names_this_box_and_its_joined_groups_in_order(db, tmp_path):

@@ -115,8 +115,8 @@ def test_preview_ignores_settings_of_other_groups():
     assert model.preview("look", {"length": ("9", 5)}, LOCAL, LABELS, text) == []
 
 
-def _change(group="look", active=("tracking",), shared=None, local=LOCAL):
-    return model.change_for(group, list(active), shared, local, LABELS, text)
+def _change(group="look", active=("tracking",), shared=None, local=LOCAL, elsewhere=True):
+    return model.change_for(group, list(active), shared, elsewhere, local, LABELS, text)
 
 
 def test_turning_on_shows_the_differences():
@@ -132,6 +132,18 @@ def test_preview_with_no_shared_rows_says_this_device_seeds():
     assert "This device's settings become the shared ones" in change.message
     assert len(change.lines) == len(ss.GROUPS["look"])
     assert change.columns == ("This device now", "")
+
+
+def test_preview_of_rows_nobody_uses_any_more_says_this_device_seeds():
+    change = _change(shared={"theme": ("3", 5)}, elsewhere=False)
+    assert "This device's settings become the shared ones" in change.message
+    assert change.lines[0] == model.ChangeLine("Theme", "Golden Hour", "")
+
+
+def test_shared_elsewhere_looks_at_other_devices_only():
+    devices = [_device(ME, "Here", "look"), _device(DEN, "Den", "tracking")]
+    assert model.shared_elsewhere("look", devices, ME) is False
+    assert model.shared_elsewhere("tracking", devices, ME) is True
 
 
 def test_turning_on_without_differences_says_so():
@@ -285,6 +297,12 @@ def test_window_without_database_offers_no_changes(kodi):
     _choose("look")
     assert kodi.shown[0].turn_on is None
     assert kodi.writes == []
+
+
+def test_window_whose_device_list_is_unreadable_offers_no_changes(kodi):
+    kodi.devices = None
+    _choose("look")
+    assert kodi.shown[0].turn_on is None
 
 
 def test_tracking_never_writes(kodi):

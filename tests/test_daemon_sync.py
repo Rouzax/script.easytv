@@ -703,6 +703,7 @@ class TestSettingsSyncWiring:
         d._shared_settings = MagicMock()
         d._shared_settings.status.return_value = ('ok', 0)
         d._shared_settings.sharing.return_value = ('box-me', ['tracking', 'look'])
+        d._shared_settings.checked = '21:04'
         d._shared_settings.check.return_value = []
         d._settings_sync_ticks = 0
         return d
@@ -715,6 +716,7 @@ class TestSettingsSyncWiring:
         component = MagicMock()
         component.status.return_value = ('ok', 0)
         component.sharing.return_value = ('box-me', ['tracking'])
+        component.checked = '21:04'
         component.start.side_effect = lambda: order.append('start') or True
         with patch.object(dmod, 'PlaybackMonitor'), patch.object(dmod, 'LibraryMonitor'), \
                 patch.object(dmod, 'EpisodeTracker'), \
@@ -891,6 +893,7 @@ class TestSettingsSyncWiring:
         component = MagicMock()
         component.status.return_value = ('ok', 0)
         component.sharing.return_value = ('box-me', ['tracking'])
+        component.checked = '21:04'
         mock_load.return_value = MagicMock(include_positioned_specials=False,
                                            maintainsmartplaylist=False,
                                            received_random_changes=[])
@@ -920,31 +923,32 @@ class TestSettingsSyncWiring:
 
     def test_status_properties_after_check(self):
         d = self._daemon()
-        with patch('resources.lib.service.daemon.time.strftime', return_value='21:04'):
-            d._check_settings_sync(force=True)
+        d._shared_settings.checked = '21:04'
+        d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'ok', 'Checked': '21:04', 'Waiting': '0',
                                        'Box': 'box-me', 'Groups': 'tracking,look'}
         d._shared_settings.status.return_value = ('waiting', 2)
-        with patch('resources.lib.service.daemon.time.strftime', return_value='21:05'):
-            d._check_settings_sync(force=True)
+        d._shared_settings.checked = '21:05'
+        d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'waiting', 'Checked': '21:05', 'Waiting': '2',
                                        'Box': 'box-me', 'Groups': 'tracking,look'}
 
     def test_unreachable_status_keeps_the_last_good_check_time(self):
         d = self._daemon()
-        with patch('resources.lib.service.daemon.time.strftime', return_value='21:04'):
-            d._check_settings_sync(force=True)
+        d._shared_settings.checked = '21:04'
+        d._check_settings_sync(force=True)
         d._shared_settings.status.return_value = ('unreachable', 0)
-        with patch('resources.lib.service.daemon.time.strftime', return_value='21:05'):
-            d._check_settings_sync(force=True)
+        d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'unreachable', 'Checked': '21:04', 'Waiting': '0',
                                        'Box': 'box-me', 'Groups': 'tracking,look'}
 
     def test_status_properties_cleared_when_sync_stops(self):
         d = self._daemon()
         d._check_settings_sync(force=True)
+        component = d._shared_settings
         d._stop_settings_sync()
         assert self._sync_props(d) == {}
+        component.stop.assert_called_once()
 
     @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
     def test_status_is_known_right_after_the_start(self, _sync):

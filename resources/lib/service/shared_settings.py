@@ -143,7 +143,11 @@ class SharedSettings:
         self._rejected: Set[Tuple[str, int]] = set()
         self._check_failing = False
         self._reachable = False
+        # When the database was last read, as HH:MM.
+        self._checked = ''
         self._last_seen = 0.0
+        # Settings whose local value changed and nobody was told yet.
+        self._applied: Set[str] = set()
         # The groups last written to the device list; None writes them again.
         self._listed_groups: Optional[Set[str]] = None
         # The service calls in from its loop and from Kodi's settings
@@ -161,6 +165,11 @@ class SharedSettings:
     def applying(self) -> Set[str]:
         """Setting ids being applied from the database right now."""
         return set(self._applying)
+
+    @property
+    def checked(self) -> str:
+        """When this box last read the shared values (HH:MM); '' if never."""
+        return self._checked
 
     def status(self) -> Tuple[str, int]:
         """Whether sync works, and how many received values wait to be applied."""
@@ -186,39 +195,65 @@ class SharedSettings:
             self._start_fingerprint = host_fingerprint()
             self._box_id, _ = box_id(self._path, self._start_fingerprint)
             try:
-                applied = self._run()
+                self._run()
             except Exception as e:
                 self._state.unreconciled = True
                 self._save()
                 log.warning("Shared settings unavailable at start, using local values",
                             event="settings_sync.start_failed", error=str(e))
                 return False
+            finally:
+                # The service loads its settings after this, changed ones too.
+                applied = self._take_applied()
             log.info("Shared settings reconciled", event="settings_sync.start",
                      applied=applied, rev=self._state.last_applied_rev)
             return True
+
+    def stop(self) -> None:
+        """Sync was switched off: take this box off the other devices' lists."""
+        with self._lock:
+            if not self._reachable:
+                return
+            try:
+                self._db.set_box_groups(self._box_id, [])
+            except Exception as e:
+                log.debug("Device list not updated", event="settings_sync.stop_error",
+                          error=str(e))
+
+    def _take_applied(self) -> List[str]:
+        """
+        The settings changed here since this was last asked.
+
+        Also after a run that failed halfway: a change nobody hears of is
+        taken for the user's own edit by the settings callback.
+        """
+        applied = sorted(self._applied)
+        self._applied.clear()
+        return applied
 
     def check(self) -> List[str]:
         """
         Background check: retry put-off applies, send pending edits, receive.
 
-        Returns the setting ids whose local value changed in this run.
+        Returns the setting ids whose local value changed, also when the run
+        failed halfway.
         Never raises.
         """
         with self._lock:
             try:
-                applied = self._run()
+                self._run()
             except Exception as e:
                 if not self._check_failing:
                     log.warning("Settings sync check failed", event="settings_sync.check_error",
                                 error=str(e))
                 self._check_failing = True
                 self._reachable = False
-                return []
+                return self._take_applied()
             if self._check_failing:
                 log.info("Settings sync check works again",
                          event="settings_sync.check_recovered")
                 self._check_failing = False
-            return applied
+            return self._take_applied()
 
     def on_local_change(self) -> List[str]:
         """
@@ -237,7 +272,6 @@ class SharedSettings:
             # Before anything is sent: a group switched off in this save must
             # not send what else the save changed.
             changed = self._leave_groups(active)
-            merged: List[str] = []
             for key in self._keys():
                 if key in self._applying:
                     continue
@@ -248,23 +282,23 @@ class SharedSettings:
                 changed = True
                 seen = self._seen_rev(key)
                 try:
-                    if self._send(key, current, if_rev_at_most=None)[1]:
-                        merged.append(key)
+                    self._send(key, current, if_rev_at_most=None)
                     self._state.pending.pop(key, None)
                 except Exception as e:
                     self._state.pending[key] = seen
+                    self._reachable = False
                     log.warning("Settings edit kept to send later",
                                 event="settings_sync.send_failed", key=key, error=str(e))
             if changed:
                 self._save()
             if self._listed_groups != set(active):
                 try:
-                    merged += self._run()
+                    self._run()
                 except Exception as e:
                     self._reachable = False
                     log.warning("Setting groups not updated yet, trying again later",
                                 event="settings_sync.check_error", error=str(e))
-            return sorted(set(merged))
+            return self._take_applied()
 
     def local_write(self, setting_id: str, value: str, id_moves: Dict[str, str]) -> None:
         """
@@ -344,6 +378,7 @@ class SharedSettings:
         """
         fingerprint = self._start_fingerprint or host_fingerprint()
         self._start_fingerprint = ''
+        listed_as = self._box_id
         self._box_id, _ = box_id(self._path, fingerprint)
         has_mac = not fingerprint.endswith('|')
         registered = self._db.get_box_fingerprint(self._box_id)
@@ -353,15 +388,17 @@ class SharedSettings:
         if registered is not None and fingerprints_conflict(registered, fingerprint):
             old = self._box_id
             self._box_id = regenerate_box_id(self._path, fingerprint)
-            self._listed_groups = None
             log.warning("Box id already used by another box, new id made",
                         event="settings_sync.box_conflict",
                         old_box_id=old, box_id=self._box_id)
+        if self._box_id != listed_as:
+            self._listed_groups = None
         self._db.touch_box(self._box_id, fingerprint)
         self._identity_checked = has_mac
         self._last_seen = time.monotonic()
 
-    def _run(self) -> List[str]:
+    def _run(self) -> None:
+        """Receive, send, and join or leave groups; what changed here is in ``_applied``."""
         self._connect()
         if not self._identity_checked or time.monotonic() - self._last_seen > _SEEN_INTERVAL_S:
             self._check_identity()
@@ -383,18 +420,17 @@ class SharedSettings:
                          event="settings_sync.pending_lost", reason="epoch")
         active = active_groups(self._addon_factory())
         self._leave_groups(active)
-        applied: List[str] = []
         self._queue_unsent_edits()
         if not self._busy():
-            applied += self._retry_deferred()
-        applied += self._send_pending()
+            self._retry_deferred()
+        self._send_pending()
         if rev > self._state.last_applied_rev:
-            applied += self._receive()
+            self._receive()
             self._state.last_applied_rev = max(self._state.last_applied_rev, rev)
         # After the receive, so every row up to ``rev`` is known here.
         for group in active:
             if group not in self._state.joined:
-                applied += self._join(group)
+                self._join(group)
         if self._listed_groups != self._state.joined:
             self._db.set_box_groups(self._box_id,
                                     [g for g in GROUPS if g in self._state.joined])
@@ -402,13 +438,26 @@ class SharedSettings:
         self._state.unreconciled = False
         self._reconciled = True
         self._reachable = True
+        self._checked = time.strftime('%H:%M')
         self._save()
-        return sorted(set(applied))
 
     def _busy(self) -> bool:
         return bool(self._settings_ui_open() or self._is_playing())
 
-    def _join(self, group: str) -> List[str]:
+    def _own_values_win(self, group: str) -> bool:
+        """
+        Whether a join keeps this box's values instead of the shared ones.
+
+        Rows stay behind when the last box leaves a group, so without
+        another box in it they are old values nobody uses. The tracking
+        group has no such moment: the shared next episodes depend on it.
+        """
+        return group != TRACKING and not any(
+            group in device.groups for device in self._db.get_devices()
+            if device.box_id != self._box_id)
+
+    def _join(self, group: str) -> None:
+        own_wins = self._own_values_win(group)
         rows = self._db.get_setting_rows(ADDON_ID, GROUPS[group], 0)
         addon = self._addon_factory()
         changes: Dict[str, Tuple[str, str]] = {}
@@ -416,6 +465,14 @@ class SharedSettings:
             local = validate_value(key, addon.getSetting(key))
             if key in rows:
                 value, rev = rows[key]
+                if own_wins and local is not None and validate_value(key, value) != local:
+                    written = self._db.write_setting(ADDON_ID, key, local, self._box_id,
+                                                     if_rev_at_most=rev)
+                    if written is not None:
+                        value, rev = local, written
+                    else:
+                        # Another box joined just now and its value is newer.
+                        value, rev = self._db.get_setting_rows(ADDON_ID, [key], 0)[key]
             elif local is None:
                 # Nothing valid to offer the other boxes; a later edit sends it.
                 continue
@@ -433,7 +490,6 @@ class SharedSettings:
                  changed={k: {'old': o, 'new': n} for k, (o, n) in changes.items()} or None)
         if changes:
             self._notify(group, len(changes))
-        return list(changes)
 
     def _queue_unsent_edits(self) -> None:
         """
@@ -454,19 +510,16 @@ class SharedSettings:
                 log.info("Unsent settings edit found", event="settings_sync.unsent_found",
                          key=key)
 
-    def _retry_deferred(self) -> List[str]:
-        applied: List[str] = []
+    def _retry_deferred(self) -> None:
         for key in list(self._state.deferred):
             since = self._state.snapshot.get(key, {}).get('rev', 0)
             row = self._db.get_setting_rows(ADDON_ID, [key], since).get(key)
             if row is None:
                 self._state.deferred.pop(key, None)
                 continue
-            if self._apply(key, *row):
-                applied.append(key)
-        return applied
+            self._apply(key, *row)
 
-    def _receive(self) -> List[str]:
+    def _receive(self) -> None:
         rows = self._db.get_setting_rows(ADDON_ID, self._keys(), self._state.last_applied_rev)
         applied: List[str] = []
         for key, (value, rev) in sorted(rows.items(), key=lambda item: item[1][1]):
@@ -478,26 +531,21 @@ class SharedSettings:
         if applied:
             log.info("Settings received from other boxes", event="settings_sync.receive",
                      keys=applied, rev=self._state.last_applied_rev)
-        return applied
 
-    def _send_pending(self) -> List[str]:
-        """Send edits kept while the database was down; returns keys applied instead."""
-        applied: List[str] = []
+    def _send_pending(self) -> None:
+        """Send edits kept while the database was down."""
         for key, seen in list(self._state.pending.items()):
             current = validate_value(key, self._addon_factory().getSetting(key))
             if current is None:
                 self._state.pending.pop(key)
                 continue
-            rev, merged = self._send(key, current, if_rev_at_most=seen)
-            if rev is None:
+            if self._send(key, current, if_rev_at_most=seen) is None:
                 log.info("Unsent settings edit lost to a newer one from another box",
                          event="settings_sync.pending_lost", key=key, seen_rev=seen)
                 row = self._db.get_setting_rows(ADDON_ID, [key], 0).get(key)
-                merged = row is not None and self._apply(key, *row)
-            if merged:
-                applied.append(key)
+                if row is not None:
+                    self._apply(key, *row)
             self._state.pending.pop(key)
-        return applied
 
     # -- apply and send --------------------------------------------------
 
@@ -541,6 +589,7 @@ class SharedSettings:
                 PROP_SYNC_APPLYING, json.dumps(sorted(self._applying)) if self._applying else '')
         if stored == value:
             self._state.deferred.pop(key, None)
+            self._applied.add(key)
             return True
         self._state.snapshot[key] = {'value': stored or '',
                                      'rev': snap['rev'] if snap else 0}
@@ -554,13 +603,12 @@ class SharedSettings:
                       key=key, tries=tries)
         return False
 
-    def _send(self, key: str, current: str,
-              if_rev_at_most: Optional[int]) -> Tuple[Optional[int], bool]:
+    def _send(self, key: str, current: str, if_rev_at_most: Optional[int]) -> Optional[int]:
         """
-        Write the user's edit. Errors propagate.
+        Write the user's edit, and apply other boxes' changes merged into it.
 
-        Returns the new revision (None when a conditional write lost) and
-        whether other boxes' changes merged into it were applied here.
+        Returns the new revision, None when a conditional write lost.
+        Errors propagate.
         """
         value = current
         if key in SHOW_DICT_KEYS:
@@ -574,18 +622,19 @@ class SharedSettings:
         rev = self._db.write_setting(ADDON_ID, key, value, self._box_id,
                                      if_rev_at_most=if_rev_at_most)
         if rev is None:
-            return None, False
+            return None
         log.info("Settings edit sent", event="settings_sync.send", key=key, rev=rev)
         if value == current:
             self._state.snapshot[key] = {'value': value, 'rev': rev}
-            return rev, False
+            return rev
         # Shows other boxes added meanwhile come back into this box's list.
         # Until that apply lands (it waits while a settings screen is open),
         # the snapshot holds what this box has, under an older revision: a
         # later save then sees no edit, and the retry finds the newer row.
         old_rev = self._state.snapshot.get(key, {}).get('rev', 0)
         self._state.snapshot[key] = {'value': current, 'rev': min(old_rev, rev - 1)}
-        return rev, self._apply(key, value, rev)
+        self._apply(key, value, rev)
+        return rev
 
     def _write_id_moves(self, key: str, before: str, after: str,
                         id_moves: Dict[str, str]) -> None:

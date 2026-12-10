@@ -526,6 +526,7 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 | `settings_sync.join` | INFO | This box joined a group of shared settings. Fields: `group`, `changed` (old and new value per setting the join changed, or none) |
 | `settings_sync.leave` | INFO | A group was switched off; its values stay, and are no longer sent or received. Field: `group` |
 | `settings_sync.receive` | INFO | Settings another box saved were applied here. Fields: `keys`, `rev` |
+| `settings_sync.stop_error` | DEBUG | Sync was switched off, but this device could not be taken off the other devices' lists; it disappears there after 30 days. Field: `error` |
 | `settings_sync.send` | INFO | A user edit was sent to the other boxes. Fields: `key`, `rev` |
 | `settings_sync.send_failed` | WARNING | An edit could not be sent and is kept to send later. Fields: `key`, `error` |
 | `settings_sync.unsent_found` | INFO | A setting changed while the database was down at start, or while sync was off, was found and will be sent. Field: `key` |

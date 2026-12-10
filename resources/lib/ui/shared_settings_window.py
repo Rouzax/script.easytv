@@ -54,6 +54,7 @@ from resources.lib.ui.shared_settings_model import (
     Change,
     change_for,
     group_rows,
+    shared_elsewhere,
     status_line,
 )
 from resources.lib.utils import fresh_addon, get_logger, lang
@@ -154,7 +155,10 @@ def _wait_for_service(group: str, shared: bool) -> None:
 def change_group(group: str, labels: Dict[str, SettingLabels]) -> None:
     """Show what switching a group on or off does, and do it when confirmed."""
     addon = fresh_addon()
-    change = change_for(group, active_groups(addon), read_group(group),
+    devices = read_devices()
+    elsewhere = shared_elsewhere(group, devices or [], _home().getProperty(PROP_SYNC_BOX))
+    change = change_for(group, active_groups(addon),
+                        read_group(group) if devices is not None else None, elsewhere,
                         {key: addon.getSetting(key) for key in GROUPS[group]}, labels, lang)
     if not _ask(change) or change.turn_on is None:
         return
