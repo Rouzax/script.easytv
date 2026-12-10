@@ -123,6 +123,13 @@ def test_fingerprints_conflict_only_when_both_have_a_mac():
     assert not st.fingerprints_conflict('Living|', 'Living|aa:bb')
 
 
+def test_a_renamed_box_keeps_its_id(path):
+    # A new id would leave the old name on the other devices' lists.
+    first, _ = st.box_id(path, 'Kodi|aa:bb')
+    assert st.box_id(path, 'Bedroom|aa:bb') == (first, False)
+    assert json.load(open(path, encoding='utf-8'))['box']['fingerprint'] == 'Bedroom|aa:bb'
+
+
 def test_regenerate_box_id(path):
     first, _ = st.box_id(path, 'Living|aa:bb')
     new = st.regenerate_box_id(path, 'Living|aa:bb')

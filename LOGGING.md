@@ -517,10 +517,14 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 
 | Event | Level | Description |
 |-------|-------|-------------|
+| `settings_sync.switch` | INFO | The user turned a setting group on or off in the Shared settings window (logger `'ui'`). Fields: `group`, `on` |
+| `settings_sync.switch_slow` | WARNING | The service had not joined or left the group after 10 s (logger `'ui'`); it does so at its next check. Fields: `group`, `waited_ms` |
+| `settings_sync.view_error` | WARNING | The Shared settings window could not read the shared database (logger `'shareddb'`). Fields: `read`, `error` |
 | `settings_sync.start` | INFO | Startup reconcile finished before the first library scan. Fields: `applied` (settings changed), `rev` |
 | `settings_sync.start_failed` | WARNING | The shared settings could not be read at start; local values are used, and random-order picks from startup refreshes and library scans are not written to the shared database until the first successful check. Field: `error` |
 | `settings_sync.create_error` | ERROR | Settings sync could not be set up (logger `'daemon'`); the service runs without it. Stack trace included |
-| `settings_sync.join` | INFO | This box joined the shared settings. Fields: `group`, `changed` (old and new value per setting the join changed, or none) |
+| `settings_sync.join` | INFO | This box joined a group of shared settings. Fields: `group`, `changed` (old and new value per setting the join changed, or none) |
+| `settings_sync.leave` | INFO | A group was switched off; its values stay, and are no longer sent or received. Field: `group` |
 | `settings_sync.receive` | INFO | Settings another box saved were applied here. Fields: `keys`, `rev` |
 | `settings_sync.send` | INFO | A user edit was sent to the other boxes. Fields: `key`, `rev` |
 | `settings_sync.send_failed` | WARNING | An edit could not be sent and is kept to send later. Fields: `key`, `error` |
@@ -541,7 +545,7 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 |-------|-------|-------------|
 | `sync_state.load_error` | WARNING | `sync_state.json` could not be read; this box joins again and takes the shared values. Field: `error` |
 | `sync_state.save_error` | WARNING | `sync_state.json` could not be written. Field: `error` |
-| `sync_state.box_regenerated` | WARNING | This box's id was replaced because its name or network address changed (a copied system image or new hardware). Field: `box_id` (the new id; the name and network address are not logged) |
+| `sync_state.box_regenerated` | WARNING | This box's id was replaced because its network address changed (a copied system image or new hardware). Field: `box_id` (the new id; the name and network address are not logged) |
 
 ### settings Events for Synced Settings (Logger: 'daemon')
 

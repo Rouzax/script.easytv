@@ -167,12 +167,12 @@ def fingerprints_conflict(stored: str, current: str) -> bool:
     """
     Whether two fingerprints belong to different boxes.
 
-    One without a MAC (the network was not ready yet) cannot tell another
-    box from this one, so it never conflicts.
+    The MAC address decides: the same box under a new name is still that
+    box. Without a MAC (the network was not ready yet) another box cannot
+    be told from this one, so it never conflicts.
     """
-    if stored.endswith('|') or current.endswith('|'):
-        return False
-    return stored != current
+    stored_mac, current_mac = stored.rpartition('|')[2], current.rpartition('|')[2]
+    return bool(stored_mac and current_mac) and stored_mac != current_mac
 
 
 def _store_box(path: str, data: Dict[str, Any], fingerprint: str,
@@ -188,7 +188,7 @@ def box_id(path: str, fingerprint: str) -> Tuple[str, bool]:
     """
     This box's id and whether it was just replaced.
 
-    A stored id whose fingerprint differs belongs to another box (a copied
+    A stored id with another MAC address belongs to another box (a copied
     system image) or to replaced hardware, so a new id is made. A
     fingerprint without a MAC cannot tell those apart and keeps the id.
     """
@@ -202,7 +202,7 @@ def box_id(path: str, fingerprint: str) -> Tuple[str, bool]:
         stored = stored if isinstance(stored, str) else ''
         if not fingerprints_conflict(stored, fingerprint):
             if stored != fingerprint and not fingerprint.endswith('|'):
-                # The first start had no MAC: record the full fingerprint.
+                # The first start had no MAC, or the box was renamed.
                 _store_box(path, data, fingerprint, box['id'])
             return box['id'], False
         new_id = _store_box(path, data, fingerprint)

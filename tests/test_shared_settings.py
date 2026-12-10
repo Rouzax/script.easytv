@@ -219,6 +219,16 @@ def test_registered_box_with_other_fingerprint_regenerates(db, tmp_path):
 
 
 
+def test_a_renamed_box_updates_its_name_for_the_other_devices(db, tmp_path):
+    box = Box(db, tmp_path)
+    box.start()
+    ident, fingerprint = next(iter(db.boxes.items()))
+    renamed = Box(db, tmp_path)
+    renamed.fp = 'Bedroom|' + fingerprint.rsplit('|', 1)[1]
+    renamed.start()
+    assert db.boxes == {ident: renamed.fp}
+
+
 def test_start_before_the_network_is_ready_keeps_box_id(db, tmp_path):
     box = Box(db, tmp_path)
     box.start()
