@@ -24,13 +24,14 @@ Logging:
         - sync_state.load_error (WARNING): State file unreadable, treated as not joined
         - sync_state.save_error (WARNING): State file could not be written
         - sync_state.box_regenerated (WARNING): Box id replaced because the
-          fingerprint changed (copied system image or new hardware)
+          MAC address changed (copied system image or new hardware)
     See LOGGING.md for full guidelines.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import uuid
 from dataclasses import asdict, dataclass, field
 from typing import Any, Dict, Optional, Set, Tuple
@@ -42,6 +43,8 @@ from resources.lib.utils import get_logger
 log = get_logger('settings')
 
 STATE_VERSION = 1
+
+_MAC = re.compile(r'[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}')
 
 
 @dataclass
@@ -159,8 +162,13 @@ def host_fingerprint() -> str:
     in a later check.
     """
     name = xbmc.getInfoLabel('System.FriendlyName')
-    mac = xbmc.getInfoLabel('Network.MacAddress')
-    return f"{name}|{mac if mac != 'Busy' else ''}"
+    return f"{name}|{_mac(xbmc.getInfoLabel('Network.MacAddress'))}"
+
+
+def _mac(text: str) -> str:
+    """The MAC address at the end of a text, or '' (Kodi translates 'Busy')."""
+    mac = text.rpartition('|')[2]
+    return mac if _MAC.fullmatch(mac) else ''
 
 
 def fingerprints_conflict(stored: str, current: str) -> bool:
@@ -171,7 +179,7 @@ def fingerprints_conflict(stored: str, current: str) -> bool:
     box. Without a MAC (the network was not ready yet) another box cannot
     be told from this one, so it never conflicts.
     """
-    stored_mac, current_mac = stored.rpartition('|')[2], current.rpartition('|')[2]
+    stored_mac, current_mac = _mac(stored), _mac(current)
     return bool(stored_mac and current_mac) and stored_mac != current_mac
 
 
