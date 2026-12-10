@@ -567,3 +567,8 @@ def main() -> None:
         except Exception:
             import traceback
             xbmc.log(f"[EasyTV] Unhandled error: {traceback.format_exc()}", xbmc.LOGERROR)
+    finally:
+        # Kodi does not free a script's connection when the script ends: each
+        # run would leave one behind, holding the locks of its last read.
+        from resources.lib.data.storage import reset_storage
+        reset_storage()
