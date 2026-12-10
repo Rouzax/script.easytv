@@ -27,7 +27,7 @@ from typing import Any, Callable, Dict, List, NamedTuple, Optional, Tuple
 from resources.lib.constants import DEFAULT_ADDON_ID
 from resources.lib.data.settings_sync import GROUPS, SYNCED_IDS
 from resources.lib.data.shared_db import Device
-from resources.lib.data.storage import SharedDatabaseStorage, get_storage
+from resources.lib.data.storage import SharedDatabaseStorage, get_storage, reset_storage
 from resources.lib.utils import get_logger
 
 log = get_logger('shareddb')
@@ -66,7 +66,12 @@ def _read(what: str, query: Callable[[Any], Any]) -> Any:
     """Run one read on the shared database; None when it cannot be reached."""
     try:
         storage = get_storage()
-        if not isinstance(storage, SharedDatabaseStorage) or not storage.db.is_available():
+        if not isinstance(storage, SharedDatabaseStorage):
+            # get_storage() would keep this fallback: the next read has to
+            # look for the database again.
+            reset_storage()
+            return None
+        if not storage.db.is_available():
             return None
         return query(storage.db)
     except Exception as e:

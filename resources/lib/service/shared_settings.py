@@ -345,6 +345,7 @@ class SharedSettings:
                 for known in (self._state.snapshot, self._state.pending, self._state.deferred):
                     known.pop(key, None)
             self._state.joined.discard(group)
+            self._state.unannounced.pop(group, None)
             log.info("Stopped sharing settings", event="settings_sync.leave", group=group)
         return bool(left)
 
@@ -431,6 +432,7 @@ class SharedSettings:
         for group in active:
             if group not in self._state.joined:
                 self._join(group)
+        self._announce_joins()
         if self._listed_groups != self._state.joined:
             self._db.set_box_groups(self._box_id,
                                     [g for g in GROUPS if g in self._state.joined])
@@ -460,6 +462,7 @@ class SharedSettings:
         own_wins = self._own_values_win(group)
         rows = self._db.get_setting_rows(ADDON_ID, GROUPS[group], 0)
         addon = self._addon_factory()
+        self._state.unannounced.setdefault(group, 0)
         changes: Dict[str, Tuple[str, str]] = {}
         for key in GROUPS[group]:
             local = validate_value(key, addon.getSetting(key))
@@ -488,8 +491,15 @@ class SharedSettings:
         self._state.joined.add(group)
         log.info("Joined shared settings", event="settings_sync.join", group=group,
                  changed={k: {'old': o, 'new': n} for k, (o, n) in changes.items()} or None)
-        if changes:
-            self._notify(group, len(changes))
+
+    def _announce_joins(self) -> None:
+        """Say how many settings a join changed, once all of them are applied."""
+        for group, count in list(self._state.unannounced.items()):
+            if any(key in self._state.deferred for key in GROUPS.get(group, ())):
+                continue
+            del self._state.unannounced[group]
+            if count:
+                self._notify(group, count)
 
     def _queue_unsent_edits(self) -> None:
         """
@@ -590,6 +600,9 @@ class SharedSettings:
         if stored == value:
             self._state.deferred.pop(key, None)
             self._applied.add(key)
+            group = _GROUP_OF[key]
+            if group in self._state.unannounced:
+                self._state.unannounced[group] += 1
             return True
         self._state.snapshot[key] = {'value': stored or '',
                                      'rev': snap['rev'] if snap else 0}

@@ -1985,3 +1985,7 @@ msgstr ""
 msgctxt "#32906"
 msgid "Show how many shows remain next to each answer. Shared with your other devices if 'Guided questions' is on in Shared settings."
 msgstr ""
+
+msgctxt "#32907"
+msgid "Applying the change..."
+msgstr ""

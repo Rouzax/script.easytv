@@ -61,6 +61,8 @@ class SyncState:
     pending: Dict[str, int] = field(default_factory=dict)
     # Setting id -> times its apply was put off (settings screen open).
     deferred: Dict[str, int] = field(default_factory=dict)
+    # Group -> settings changed by joining it, until the user was told.
+    unannounced: Dict[str, int] = field(default_factory=dict)
     # True while this box started without reaching the database and has
     # not received since; random-order picks are not written meanwhile.
     unreconciled: bool = False
@@ -112,7 +114,7 @@ def _from_dict(raw: Any) -> SyncState:
             if isinstance(v, dict) and isinstance(v.get('value'), str) and _is_int(v.get('rev'))}
     if _is_int(raw.get('last_applied_rev')):
         state.last_applied_rev = raw['last_applied_rev']
-    for name in ('pending', 'deferred'):
+    for name in ('pending', 'deferred', 'unannounced'):
         value = raw.get(name)
         if isinstance(value, dict):
             setattr(state, name, {k: v for k, v in value.items() if _is_int(v)})

@@ -208,6 +208,20 @@ def test_reads_return_none_when_the_database_is_unreachable(monkeypatch):
     assert view.read_devices() is None and view.read_group("look") is None
 
 
+def test_a_failed_read_does_not_keep_the_local_fallback(monkeypatch):
+    # get_storage() keeps what it found first: without a reset, a window
+    # opened during an outage would never look at the database again.
+    reset = MagicMock()
+    monkeypatch.setattr(view, "get_storage", MagicMock())
+    monkeypatch.setattr(view, "reset_storage", reset)
+    assert view.read_devices() is None
+    reset.assert_called_once()
+    reset.reset_mock()
+    _storage(monkeypatch, MagicMock())
+    view.read_devices()
+    reset.assert_not_called()
+
+
 def test_read_group_asks_for_the_groups_settings(monkeypatch):
     db = MagicMock()
     db.get_setting_rows.return_value = {"theme": ("1", 3)}
@@ -337,6 +351,63 @@ def test_status_line_follows_the_service_while_the_window_is_open(kodi):
     kodi.home["EasyTV.Sync.State"] = "ok"
     window.update_status()
     assert shown["EasyTV.Shared.Status"] == "Connected, last checked 21:04"
+
+
+def _window(kodi):
+    window = win.SharedSettingsWindow("x.xml", "")
+    window.labels = LABELS
+    window.shown = {}
+    window.setProperty = window.shown.__setitem__
+    rows = MagicMock()
+    rows.getSelectedPosition.return_value = 1
+    rows.getSelectedItem.return_value.getProperty.return_value = "look"
+    window.getControl = lambda _id: rows
+    window.setFocusId = lambda _id: None
+    return window
+
+
+def test_window_opened_in_an_outage_recovers_by_itself(kodi):
+    devices, kodi.devices = kodi.devices, None
+    window = _window(kodi)
+    closed = win.threading.Event()
+    window.onInit()
+    assert window.shown["EasyTV.Shared.Status"].startswith("Can't reach")
+    kodi.devices = devices
+    # No connection attempts while the service says the database is down.
+    kodi.home["EasyTV.Sync.State"] = "unreachable"
+    window.recover(closed)
+    assert window.shown["EasyTV.Shared.Status"].startswith("Can't reach")
+    kodi.home["EasyTV.Sync.State"] = "ok"
+    window.recover(closed)
+    assert window.shown["EasyTV.Shared.Status"] == "Connected, last checked 21:04"
+
+
+def test_recovery_only_reads_when_needed(kodi, monkeypatch):
+    window = _window(kodi)
+    window.onInit()
+    read = MagicMock(return_value=None)
+    monkeypatch.setattr(win, "read_devices", read)
+    window.recover(win.threading.Event())  # the database was reachable
+    read.assert_not_called()
+
+
+def test_window_says_it_is_busy_while_the_service_takes_the_switch(kodi, monkeypatch):
+    monkeypatch.setattr(win.ui, "publish_theme", lambda: None)
+    kodi.service_joins = False
+    window = _window(kodi)
+    window.onInit()
+    during = []
+    real = kodi._sleep
+
+    def sleep(ms):
+        real(ms)
+        window.update_status()  # the status thread goes on meanwhile
+        during.append(window.shown["EasyTV.Shared.Status"])
+        kodi.home["EasyTV.Sync.Groups"] = "tracking,look"
+    win.xbmc.sleep = sleep
+    window.onClick(win.LIST)
+    assert during == ["Applying the change..."]
+    assert window.shown["EasyTV.Shared.Status"] == "Connected, last checked 21:04"
 
 
 def test_gives_up_waiting_for_a_service_that_does_not_answer(kodi):

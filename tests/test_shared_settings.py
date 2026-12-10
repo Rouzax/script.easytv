@@ -985,6 +985,35 @@ def test_optional_key_apply_defers_while_dialog_open(db, tmp_path):
     assert box.sync.status() == ('ok', 0)
 
 
+def test_join_put_off_by_playback_notifies_once_it_is_applied(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    db.put('theme', '2')
+    db.put('sort_by', '3')
+    box.flags['playing'] = True
+    _switch(box, True)
+    box.sync.check()
+    box.notify.assert_not_called()
+    # Also when Kodi restarts before the video ended.
+    again = Box(db, tmp_path, **box.store.values)
+    again.start()
+    again.notify.assert_called_once_with('look', 2)
+    db.put('theme', '1')
+    assert again.sync.check() == ['theme']
+    again.notify.assert_called_once()
+
+
+def test_put_off_join_that_is_switched_off_again_does_not_notify(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    db.put('theme', '2')
+    box.flags['playing'] = True
+    _switch(box, True)
+    _switch(box, False)
+    box.flags['playing'] = False
+    box.sync.check()
+    box.notify.assert_not_called()
+    assert box.state.unannounced == {}
+
+
 def test_join_skips_invalid_local_value(db, tmp_path):
     box = Box(db, tmp_path, **{**LOOK, 'view_style': 'true'}, **LOOK_ON)
     box.start()

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import os
 import threading
-from typing import Dict, List, Optional, cast
+from typing import Callable, Dict, List, Optional, cast
 
 import xbmc
 import xbmcaddon
@@ -76,6 +76,8 @@ _KODI_CANCEL = 222
 JOIN_WAIT_MS = 10000
 _JOIN_POLL_MS = 100
 _STATUS_INTERVAL_S = 1.0
+# Status updates between two tries to read a database that was unreachable.
+_RECOVER_EVERY = 5
 
 
 def _home() -> xbmcgui.Window:
@@ -152,8 +154,13 @@ def _wait_for_service(group: str, shared: bool) -> None:
                 group=group, waited_ms=waited)
 
 
-def change_group(group: str, labels: Dict[str, SettingLabels]) -> None:
-    """Show what switching a group on or off does, and do it when confirmed."""
+def change_group(group: str, labels: Dict[str, SettingLabels],
+                 on_switch: Callable[[], None] = lambda: None) -> None:
+    """
+    Show what switching a group on or off does, and do it when confirmed.
+
+    ``on_switch`` is called before the wait for the service starts.
+    """
     addon = fresh_addon()
     devices = read_devices()
     elsewhere = shared_elsewhere(group, devices or [], _home().getProperty(PROP_SYNC_BOX))
@@ -165,6 +172,7 @@ def change_group(group: str, labels: Dict[str, SettingLabels]) -> None:
     fresh_addon().setSetting(GROUP_SWITCHES[group], 'true' if change.turn_on else 'false')
     log.info("Setting group switched", event="settings_sync.switch",
              group=group, on=change.turn_on)
+    on_switch()
     _wait_for_service(group, change.turn_on)
 
 
@@ -174,6 +182,12 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
     labels: Dict[str, SettingLabels]
     _filled = False
     _reachable = True
+    _switching = False
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        # The status thread reads the database and fills the list too.
+        self._lock = threading.Lock()
 
     def onInit(self) -> None:
         # Kodi runs onInit again when the window on top of this one closes.
@@ -184,15 +198,40 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         # The database may take a moment: the groups are on screen before it.
         self._show(None)
         self.setFocusId(LIST)
-        self._refresh()
+        with self._lock:
+            self._refresh()
 
     def _refresh(self) -> None:
         devices = read_devices()
         self._reachable = devices is not None
         self._show(devices)
 
+    def recover(self, closed: threading.Event) -> None:
+        """
+        Read the devices again after a failed read, once the service reaches
+        the database. Skipped while the user is changing a group.
+        """
+        if self._reachable or _home().getProperty(PROP_SYNC_STATE) in ('', 'unreachable'):
+            return
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            devices = read_devices()
+            if devices is not None and not closed.is_set():
+                self._reachable = True
+                self._show(devices)
+        finally:
+            self._lock.release()
+
+    def _set_switching(self, switching: bool) -> None:
+        self._switching = switching
+        self.update_status()
+
     def update_status(self) -> None:
         """Show how sync is doing right now."""
+        if self._switching:
+            self.setProperty('EasyTV.Shared.Status', lang(32907))
+            return
         home = _home()
         self.setProperty('EasyTV.Shared.Status', status_line(
             home.getProperty(PROP_SYNC_STATE), home.getProperty(PROP_SYNC_CHECKED),
@@ -219,12 +258,20 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         if controlId == CLOSE:
             self.close()
         elif controlId == LIST:
-            item = cast(xbmcgui.ControlList, self.getControl(LIST)).getSelectedItem()
-            change_group(item.getProperty('group'), self.labels)
-            # Joining the Look group can change the theme.
-            ui.publish_theme()
-            _label_button(self, CLOSE, xbmc.getLocalizedString(_KODI_CLOSE))
-            self._refresh()
+            with self._lock:
+                self._change_selected()
+
+    def _change_selected(self) -> None:
+        item = cast(xbmcgui.ControlList, self.getControl(LIST)).getSelectedItem()
+        try:
+            change_group(item.getProperty('group'), self.labels,
+                         on_switch=lambda: self._set_switching(True))
+        finally:
+            self._switching = False
+        # Joining the Look group can change the theme.
+        ui.publish_theme()
+        _label_button(self, CLOSE, xbmc.getLocalizedString(_KODI_CLOSE))
+        self._refresh()
 
     def onAction(self, action: xbmcgui.Action) -> None:
         if action.getId() in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
@@ -232,8 +279,12 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
 
 
 def _follow_status(window: SharedSettingsWindow, closed: threading.Event) -> None:
+    updates = 0
     while not closed.wait(_STATUS_INTERVAL_S):
         window.update_status()
+        updates += 1
+        if updates % _RECOVER_EVERY == 0:
+            window.recover(closed)
 
 
 def show_shared_settings() -> None:

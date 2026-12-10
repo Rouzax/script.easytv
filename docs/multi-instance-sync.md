@@ -161,7 +161,7 @@ Select a group to see what turning it on does, before anything changes:
 
 ![The settings that change on this device when the group is turned on](assets/screenshots/dialog-shared-settings-preview.png)
 
-- **Other devices already share the group:** this device takes their values. The window lists each setting that changes, with its value now and afterwards.
+- **Other devices already share the group:** this device takes their values. The window lists each setting that changes, with its value now and afterwards. If a video is playing, they change once it has ended, and a notification then says how many settings changed.
 - **No other device shares it:** this device's values become the shared ones.
 
 Turning a group off keeps this device's settings as they are. They no longer follow the other devices, and changes you make here are no longer sent. The other devices don't change.
