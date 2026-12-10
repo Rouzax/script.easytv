@@ -919,6 +919,17 @@
 					<control type="toggle" />
 				</setting>
 
+				<setting id="shared_settings" type="action" label="32828" help="32829">
+					<level>2</level>
+					<dependencies>
+						<dependency type="visible" setting="multi_instance_sync">true</dependency>
+					</dependencies>
+					<data>RunScript(script.easytv,shared_settings)</data>
+					<control type="button" format="action">
+						<close>true</close>
+					</control>
+				</setting>
+
 				<setting id="clear_sync_data" type="action" label="32703" help="32704">
 					<level>2</level>
 					<dependencies>

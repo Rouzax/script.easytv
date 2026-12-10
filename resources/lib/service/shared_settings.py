@@ -50,7 +50,7 @@ Logging:
         - settings_sync.apply_deferred (DEBUG): Apply put off (screen or playback)
         - settings_sync.apply_retry (WARNING): Apply still not stored after retries
         - settings_sync.id_move (INFO): Show id moves written to the shared row
-        - settings_sync.epoch_changed (INFO): Sync data cleared, joining again
+        - settings_sync.epoch_changed (INFO): Sync data cleared or restored, joining again
         - settings_sync.box_conflict (WARNING): Box id used by another box
         - settings_sync.check_error (WARNING): Background check failed
         - settings_sync.check_recovered (INFO): Background check works again
@@ -169,6 +169,11 @@ class SharedSettings:
             if not self._reachable:
                 return STATUS_UNREACHABLE, waiting
             return (STATUS_WAITING if waiting else STATUS_OK), waiting
+
+    def sharing(self) -> Tuple[str, List[str]]:
+        """This box's id and the groups it has joined, in table order."""
+        with self._lock:
+            return self._box_id, [g for g in GROUPS if g in self._state.joined]
 
     def start(self) -> bool:
         """
@@ -361,10 +366,13 @@ class SharedSettings:
         if not self._identity_checked or time.monotonic() - self._last_seen > _SEEN_INTERVAL_S:
             self._check_identity()
         rev, epoch = self._db.get_settings_meta()
-        if epoch != self._state.epoch:
+        # A counter behind this box's means an older backup was put back: new
+        # changes would get revisions this box takes for already received.
+        if epoch != self._state.epoch or rev < self._state.last_applied_rev:
             if self._state.epoch:
-                log.info("Shared sync data was cleared, joining again",
-                         event="settings_sync.epoch_changed")
+                log.info("Shared sync data was cleared or restored, joining again",
+                         event="settings_sync.epoch_changed", rev=rev,
+                         last_rev=self._state.last_applied_rev)
                 # The device list was cleared too.
                 self._check_identity()
                 self._listed_groups = None

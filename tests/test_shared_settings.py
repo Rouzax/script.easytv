@@ -590,6 +590,21 @@ def test_new_epoch_drops_pending_and_rejoins(db, tmp_path):
     assert st.last_applied_rev == max(r for _, r in db.rows.values())
 
 
+def test_a_counter_that_went_back_joins_again(db, tmp_path):
+    # An older backup of the database was put back: new changes get revisions
+    # this box has already passed, and would never be received.
+    box = _joined(db, tmp_path, **{PS: 'false'})
+    for _ in range(5):
+        db.put(PS, 'false')
+    box.sync.check()
+    db.rows.clear()
+    db.rev = 0
+    db.put(PS, 'true')
+    box.sync.check()
+    assert box.store.values[PS] == 'true'
+    assert box.state.last_applied_rev <= db.rev
+
+
 # --- unreconciled ----------------------------------------------------------
 
 def test_start_failure_marks_unreconciled(db, tmp_path):
@@ -716,6 +731,15 @@ def test_switching_a_group_on_joins_it(db, tmp_path):
     assert box.state.snapshot['theme'] == {'value': '2', 'rev': rev}
     box.notify.assert_called_once_with('look', 1)
     assert ('theme', '0') not in [(k, v) for k, v, *_ in db.writes]
+
+
+def test_sharing_names_this_box_and_its_joined_groups_in_order(db, tmp_path):
+    box = _joined(db, tmp_path, **LOOK)
+    assert box.sync.sharing()[1] == ['tracking']
+    _switch(box, True)
+    ident, groups = box.sync.sharing()
+    assert groups == ['tracking', 'look']
+    assert db.box_groups[ident] == ['tracking', 'look']
 
 
 def test_join_seeds_optional_keys_when_empty(db, tmp_path):

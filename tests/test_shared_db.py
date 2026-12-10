@@ -1,4 +1,5 @@
 """Tests for resources/lib/data/shared_db.py — get_tracked_show_ids."""
+import re
 import sys
 from unittest.mock import MagicMock, patch
 
@@ -1097,7 +1098,10 @@ class TestSettingsTables:
         assert "CREATE TABLE IF NOT EXISTS etv_shared_settings" in sql
         assert "CREATE TABLE IF NOT EXISTS etv_sync_boxes" in sql
         assert "INSERT IGNORE INTO etv_sync_metadata" in sql
-        assert "'settings_rev', 0" in sql
+        # Above the rows that are there: an older backup put back over this
+        # database can take the counter away and leave the rows.
+        assert ("SELECT 'settings_rev', COALESCE(MAX(rev), 0) FROM etv_shared_settings"
+                in re.sub(r"\s+", " ", sql))
         assert "'epoch'" in sql
         assert db._settings_tables_ready is True
 

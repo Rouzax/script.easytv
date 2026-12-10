@@ -530,7 +530,7 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 | `settings_sync.apply_deferred` | DEBUG | An apply was put off because a video is playing or a settings screen (any add-on's settings dialog or information screen) is open. Fields: `key`, `rev` |
 | `settings_sync.apply_retry` | DEBUG / WARNING | A written value did not read back as stored and will be retried; WARNING from the fifth try. Fields: `key`, `tries` |
 | `settings_sync.id_move` | INFO / DEBUG | Show id changes after a library rebuild written to the shared list (INFO, fields `key`, `moves`, `rev`), or not written (DEBUG, fields `key`, `error`) |
-| `settings_sync.epoch_changed` | INFO | The shared sync data was cleared; this box joins again |
+| `settings_sync.epoch_changed` | INFO | The shared sync data was cleared, or an older database backup was put back; this box joins again |
 | `settings_sync.box_conflict` | WARNING | Another box already uses this box's id (a copied system image); a new id was made. Fields: `old_box_id`, `box_id` |
 | `settings_sync.check_error` | WARNING | A background check, or recording one of EasyTV's own setting rewrites, failed; logged once until it works again. Fields: `error`, sometimes `key` |
 | `settings_sync.check_recovered` | INFO | Background checks work again |

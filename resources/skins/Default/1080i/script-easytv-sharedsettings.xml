@@ -1,0 +1,263 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+    EasyTV Shared Settings
+    Resolution: 1080i (1920x1080)
+
+    Window properties (set by resources/lib/ui/shared_settings_window.py):
+        EasyTV.Shared.Heading, EasyTV.Shared.Intro, EasyTV.Shared.Status
+
+    ListItem properties:
+        state    - "Always shared", "On" or "Off"
+        settings - the settings in the group
+        others   - the other devices that share the group
+
+    Control IDs:
+        100 - Group list
+        11  - Close button
+-->
+<window>
+    <zorder>1</zorder>
+
+    <controls>
+        <!-- Dim overlay -->
+        <control type="image">
+            <left>0</left>
+            <top>0</top>
+            <width>1920</width>
+            <height>1080</height>
+            <texture colordiffuse="BB000000">easytv/white.png</texture>
+            <animation type="WindowOpen" reversible="false">
+                <effect type="fade" start="0" end="100" time="300" />
+            </animation>
+            <animation type="WindowClose" reversible="false">
+                <effect type="fade" start="100" end="0" time="300" />
+            </animation>
+        </control>
+
+        <!-- Dialog Container: 1240x960 centered -->
+        <control type="group">
+            <left>340</left>
+            <top>60</top>
+            <width>1240</width>
+            <height>960</height>
+            <animation type="WindowOpen" reversible="false">
+                <effect type="fade" start="0" end="100" time="300" delay="100" />
+                <effect type="slide" start="0,-100" end="0" center="auto" tween="back" easing="out" time="600" delay="100" />
+            </animation>
+            <animation type="WindowClose" reversible="false">
+                <effect type="zoom" start="100" end="95" center="auto" tween="sine" easing="out" time="300" />
+                <effect type="fade" start="100" end="0" tween="cubic" easing="out" time="300" />
+            </animation>
+
+            <!-- Accent border frame and dark panel -->
+            <control type="image">
+                <left>-2</left>
+                <top>-2</top>
+                <width>1244</width>
+                <height>964</height>
+                <texture border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
+            </control>
+            <control type="image">
+                <left>0</left>
+                <top>0</top>
+                <width>1240</width>
+                <height>960</height>
+                <texture border="12" colordiffuse="FFFFFFFF">easytv/menu.png</texture>
+            </control>
+            <!-- Heading -->
+            <control type="label">
+                <left>30</left>
+                <top>13</top>
+                <width>1180</width>
+                <height>40</height>
+                <align>center</align>
+                <aligny>center</aligny>
+                <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
+                <font>font36_title</font>
+                <label>$INFO[Window.Property(EasyTV.Shared.Heading)]</label>
+            </control>
+            <control type="image">
+                <left>30</left>
+                <top>66</top>
+                <width>1180</width>
+                <height>2</height>
+                <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentGlow)]">easytv/line_fade.png</texture>
+            </control>
+            <control type="label">
+                <left>30</left>
+                <top>74</top>
+                <width>1180</width>
+                <height>36</height>
+                <align>center</align>
+                <aligny>center</aligny>
+                <textcolor>FFFFFFFF</textcolor>
+                <font>font12</font>
+                <label>$INFO[Window.Property(EasyTV.Shared.Intro)]</label>
+            </control>
+            <control type="label">
+                <left>30</left>
+                <top>110</top>
+                <width>1180</width>
+                <height>36</height>
+                <align>center</align>
+                <aligny>center</aligny>
+                <textcolor>FFCCCCCC</textcolor>
+                <font>font10</font>
+                <label>$INFO[Window.Property(EasyTV.Shared.Status)]</label>
+            </control>
+
+            <!-- Groups (ID 100): all six fit without scrolling -->
+            <control type="list" id="100">
+                <left>30</left>
+                <top>160</top>
+                <width>1180</width>
+                <height>672</height>
+                <orientation>vertical</orientation>
+                <scrolltime tween="sine" easing="out">200</scrolltime>
+                <onleft>100</onleft>
+                <onright>100</onright>
+                <onup>11</onup>
+                <ondown>11</ondown>
+
+                <itemlayout width="1180" height="112">
+                    <control type="image">
+                        <left>0</left>
+                        <top>0</top>
+                        <width>1180</width>
+                        <height>108</height>
+                        <texture colordiffuse="0AFFFFFF">easytv/white.png</texture>
+                    </control>
+                    <control type="label">
+                        <left>20</left>
+                        <top>6</top>
+                        <width>800</width>
+                        <height>38</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>FFFFFFFF</textcolor>
+                        <font>font13</font>
+                        <label>$INFO[ListItem.Label]</label>
+                    </control>
+                    <control type="label">
+                        <left>840</left>
+                        <top>6</top>
+                        <width>320</width>
+                        <height>38</height>
+                        <align>right</align>
+                        <aligny>center</aligny>
+                        <textcolor>FFFFFFFF</textcolor>
+                        <font>font13</font>
+                        <label>$INFO[ListItem.Property(state)]</label>
+                    </control>
+                    <control type="label">
+                        <left>20</left>
+                        <top>43</top>
+                        <width>1140</width>
+                        <height>32</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>FFCCCCCC</textcolor>
+                        <font>font10</font>
+                        <label>$INFO[ListItem.Property(settings)]</label>
+                    </control>
+                    <control type="label">
+                        <left>20</left>
+                        <top>73</top>
+                        <width>1140</width>
+                        <height>32</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>FF999999</textcolor>
+                        <font>font10</font>
+                        <label>$INFO[ListItem.Property(others)]</label>
+                    </control>
+                </itemlayout>
+                <!-- Highlighted only while the list has focus, so a focused
+                     button is the one thing that looks selected -->
+                <focusedlayout width="1180" height="112">
+                    <control type="image">
+                        <left>0</left>
+                        <top>0</top>
+                        <width>1180</width>
+                        <height>108</height>
+                        <texture colordiffuse="0AFFFFFF">easytv/white.png</texture>
+                    </control>
+                    <control type="image">
+                        <left>0</left>
+                        <top>0</top>
+                        <width>1180</width>
+                        <height>108</height>
+                        <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white.png</texture>
+                        <visible>Control.HasFocus(100)</visible>
+                    </control>
+                    <control type="label">
+                        <left>20</left>
+                        <top>6</top>
+                        <width>800</width>
+                        <height>38</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>FFFFFFFF</textcolor>
+                        <font>font13</font>
+                        <label>$INFO[ListItem.Label]</label>
+                    </control>
+                    <control type="label">
+                        <left>840</left>
+                        <top>6</top>
+                        <width>320</width>
+                        <height>38</height>
+                        <align>right</align>
+                        <aligny>center</aligny>
+                        <textcolor>FFFFFFFF</textcolor>
+                        <font>font13</font>
+                        <label>$INFO[ListItem.Property(state)]</label>
+                    </control>
+                    <control type="label">
+                        <left>20</left>
+                        <top>43</top>
+                        <width>1140</width>
+                        <height>32</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>FFCCCCCC</textcolor>
+                        <font>font10</font>
+                        <label>$INFO[ListItem.Property(settings)]</label>
+                        <scroll>true</scroll>
+                    </control>
+                    <control type="label">
+                        <left>20</left>
+                        <top>73</top>
+                        <width>1140</width>
+                        <height>32</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>FF999999</textcolor>
+                        <font>font10</font>
+                        <label>$INFO[ListItem.Property(others)]</label>
+                        <scroll>true</scroll>
+                    </control>
+                </focusedlayout>
+            </control>
+
+            <control type="button" id="11">
+                <left>500</left>
+                <top>872</top>
+                <width>240</width>
+                <height>50</height>
+                <align>center</align>
+                <aligny>center</aligny>
+                <font>font12</font>
+                <textoffsetx>10</textoffsetx>
+                <textcolor>FFFFFFFF</textcolor>
+                <focusedcolor>$INFO[Window(Home).Property(EasyTV.ButtonTextFocused)]</focusedcolor>
+                <label>-</label>
+                <onup>100</onup>
+                <ondown>100</ondown>
+                <onleft>11</onleft>
+                <onright>11</onright>
+                <texturefocus border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.ButtonFocus)]">easytv/white_rounded.png</texturefocus>
+                <texturenofocus border="12" colordiffuse="1fFFFFFF">easytv/white_rounded.png</texturenofocus>
+            </control>
+        </control>
+    </controls>
+</window>

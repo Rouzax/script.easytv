@@ -39,6 +39,7 @@ MAIN_ONLY_SETTINGS: Set[str] = {
     "smartplaylist_filter_display",
     "multi_instance_sync",
     # Shared setting groups (chosen per device; clones do not have them)
+    "shared_settings",
     "sync_group_look",
     "sync_group_filter",
     "sync_group_playlist",

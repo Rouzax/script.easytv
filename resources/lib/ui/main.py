@@ -392,6 +392,19 @@ def _handle_special_modes(mode, addon, log, addon_name='EasyTV'):
             f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
         )
 
+    elif mode == 'shared_settings':
+        log.debug("Shared settings mode")
+        from resources.lib.ui import shared_settings_window
+        # The add-on information screen under the settings keeps the settings
+        # as they were when it opened. While it is open the service does not
+        # apply received values, and it could save its copy over the switch.
+        xbmc.executebuiltin('Dialog.Close(all,true)', True)
+        shared_settings_window.show_shared_settings()
+        addon_id = addon.getAddonInfo('id')
+        xbmc.executebuiltin(
+            f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
+        )
+
     elif mode == 'dialog_preview':
         log.debug("Dialog preview mode")
         try:

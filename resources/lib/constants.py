@@ -523,6 +523,10 @@ PROP_SYNC_APPLYING = "EasyTV.SyncApplying"
 PROP_SYNC_STATE = "EasyTV.Sync.State"
 PROP_SYNC_CHECKED = "EasyTV.Sync.Checked"
 PROP_SYNC_WAITING = "EasyTV.Sync.Waiting"
+# This device's id in the shared database, and the groups it shares (comma
+# separated), so the window can wait until a switch has taken effect
+PROP_SYNC_BOX = "EasyTV.Sync.Box"
+PROP_SYNC_GROUPS = "EasyTV.Sync.Groups"
 # Background check of the synced settings: every 600 ticks of 100 ms (60 s)
 SETTINGS_SYNC_INTERVAL_TICKS = 600
 # Put-off applies retried this often before a WARNING is logged

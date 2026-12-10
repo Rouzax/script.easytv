@@ -113,7 +113,9 @@ from resources.lib.constants import (
     PROP_SERVICE_RUNNING,
     PROP_SHOWS_WITH_NEXT_EPISODES,
     PROP_SYNC_APPLYING,
+    PROP_SYNC_BOX,
     PROP_SYNC_CHECKED,
+    PROP_SYNC_GROUPS,
     PROP_SYNC_PENDING_SHOWS,
     PROP_SYNC_STATE,
     PROP_SYNC_WAITING,
@@ -1352,6 +1354,9 @@ class ServiceDaemon:
         self._window.setProperty(PROP_SYNC_WAITING, str(waiting))
         if state != STATUS_UNREACHABLE:
             self._window.setProperty(PROP_SYNC_CHECKED, time.strftime('%H:%M'))
+        box, groups = self._shared_settings.sharing()
+        self._window.setProperty(PROP_SYNC_BOX, box)
+        self._window.setProperty(PROP_SYNC_GROUPS, ','.join(groups))
 
     def _start_settings_sync(self) -> None:
         """Start settings sync when multi-instance sync is on; never raises."""
@@ -1372,7 +1377,8 @@ class ServiceDaemon:
     def _stop_settings_sync(self) -> None:
         set_local_write_hook(None)
         self._shared_settings = None
-        for prop in (PROP_SYNC_STATE, PROP_SYNC_CHECKED, PROP_SYNC_WAITING):
+        for prop in (PROP_SYNC_STATE, PROP_SYNC_CHECKED, PROP_SYNC_WAITING,
+                     PROP_SYNC_BOX, PROP_SYNC_GROUPS):
             self._window.clearProperty(prop)
 
     def _random_picks_writable(self) -> bool:
@@ -2462,11 +2468,13 @@ class ServiceDaemon:
         # Last, so a send happens only after this box acted on the change.
         if self._shared_settings is not None and not received_keys:
             merged = self._shared_settings.on_local_change()
-            self._publish_sync_status()
             # Other boxes' changes merged into the send: handled now, so
             # the settings callback for that write finds nothing new.
             if merged:
                 self._apply_received_settings(set(merged))
+            # After the last settings write: the Shared settings window takes
+            # this as the sign that it may write again.
+            self._publish_sync_status()
 
     def load_initial_settings(self) -> None:
         """

@@ -1669,3 +1669,127 @@ msgstr ""
 msgctxt "#32827"
 msgid "Guided questions"
 msgstr ""
+
+msgctxt "#32828"
+msgid "Shared settings..."
+msgstr ""
+
+msgctxt "#32829"
+msgid "Choose which settings this device shares with your other devices, and see which devices share them. Nothing is shared until you turn it on here, except the settings that decide the next episode."
+msgstr ""
+
+msgctxt "#32830"
+msgid "Shared settings"
+msgstr ""
+
+msgctxt "#32831"
+msgid "Always shared"
+msgstr ""
+
+msgctxt "#32832"
+msgid "On"
+msgstr ""
+
+msgctxt "#32833"
+msgid "Off"
+msgstr ""
+
+msgctxt "#32834"
+msgid "Also on: %s"
+msgstr ""
+
+msgctxt "#32835"
+msgid "No other device shares this"
+msgstr ""
+
+msgctxt "#32836"
+msgid "This device now"
+msgstr ""
+
+msgctxt "#32837"
+msgid "After turning on"
+msgstr ""
+
+msgctxt "#32838"
+msgid "Turn on"
+msgstr ""
+
+msgctxt "#32839"
+msgid "Turn off"
+msgstr ""
+
+msgctxt "#32840"
+msgid "Your other devices already share these settings. Turning this on changes the settings below on this device. After that, a change on one device reaches the others."
+msgstr ""
+
+msgctxt "#32841"
+msgid "No device shares these settings yet. This device's settings become the shared ones. After that, a change on one device reaches the others."
+msgstr ""
+
+msgctxt "#32842"
+msgid "This device's settings already match the shared ones. After turning this on, a change on one device reaches the others."
+msgstr ""
+
+msgctxt "#32843"
+msgid "This device keeps its current settings, but no longer sends or receives changes. Your other devices stay as they are."
+msgstr ""
+
+msgctxt "#32844"
+msgid "These settings decide which episode is next, so every device with sync turned on shares them. They can't be turned off here."
+msgstr ""
+
+msgctxt "#32845"
+msgid "EasyTV can't reach the shared database right now, so nothing can be changed here. Try again later."
+msgstr ""
+
+msgctxt "#32846"
+msgid "Connected, last checked %s"
+msgstr ""
+
+msgctxt "#32847"
+msgid "Can't reach the shared database. EasyTV keeps trying."
+msgstr ""
+
+msgctxt "#32848"
+msgid "A received change waits until settings screens and videos are closed"
+msgstr ""
+
+msgctxt "#32849"
+msgid "Settings sync is starting"
+msgstr ""
+
+msgctxt "#32850"
+msgid "%d shows"
+msgstr ""
+
+msgctxt "#32851"
+msgid "1 show"
+msgstr ""
+
+msgctxt "#32852"
+msgid "%s (%d added, %d removed)"
+msgstr ""
+
+msgctxt "#32853"
+msgid "None"
+msgstr ""
+
+msgctxt "#32854"
+msgid "Random-order shows"
+msgstr ""
+
+msgctxt "#32855"
+msgid "Selected shows"
+msgstr ""
+
+msgctxt "#32856"
+msgid "Pre-set genres to avoid"
+msgstr ""
+
+msgctxt "#32857"
+msgid "Pre-set genres"
+msgstr ""
+
+msgctxt "#32858"
+msgid "Select a group to see what it changes before you turn it on or off."
+msgstr ""

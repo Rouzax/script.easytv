@@ -702,6 +702,7 @@ class TestSettingsSyncWiring:
         d = _make_daemon()
         d._shared_settings = MagicMock()
         d._shared_settings.status.return_value = ('ok', 0)
+        d._shared_settings.sharing.return_value = ('box-me', ['tracking', 'look'])
         d._shared_settings.check.return_value = []
         d._settings_sync_ticks = 0
         return d
@@ -713,6 +714,7 @@ class TestSettingsSyncWiring:
         order = []
         component = MagicMock()
         component.status.return_value = ('ok', 0)
+        component.sharing.return_value = ('box-me', ['tracking'])
         component.start.side_effect = lambda: order.append('start') or True
         with patch.object(dmod, 'PlaybackMonitor'), patch.object(dmod, 'LibraryMonitor'), \
                 patch.object(dmod, 'EpisodeTracker'), \
@@ -888,6 +890,7 @@ class TestSettingsSyncWiring:
         d._sync_enabled = False
         component = MagicMock()
         component.status.return_value = ('ok', 0)
+        component.sharing.return_value = ('box-me', ['tracking'])
         mock_load.return_value = MagicMock(include_positioned_specials=False,
                                            maintainsmartplaylist=False,
                                            received_random_changes=[])
@@ -919,11 +922,13 @@ class TestSettingsSyncWiring:
         d = self._daemon()
         with patch('resources.lib.service.daemon.time.strftime', return_value='21:04'):
             d._check_settings_sync(force=True)
-        assert self._sync_props(d) == {'State': 'ok', 'Checked': '21:04', 'Waiting': '0'}
+        assert self._sync_props(d) == {'State': 'ok', 'Checked': '21:04', 'Waiting': '0',
+                                       'Box': 'box-me', 'Groups': 'tracking,look'}
         d._shared_settings.status.return_value = ('waiting', 2)
         with patch('resources.lib.service.daemon.time.strftime', return_value='21:05'):
             d._check_settings_sync(force=True)
-        assert self._sync_props(d) == {'State': 'waiting', 'Checked': '21:05', 'Waiting': '2'}
+        assert self._sync_props(d) == {'State': 'waiting', 'Checked': '21:05', 'Waiting': '2',
+                                       'Box': 'box-me', 'Groups': 'tracking,look'}
 
     def test_unreachable_status_keeps_the_last_good_check_time(self):
         d = self._daemon()
@@ -932,7 +937,8 @@ class TestSettingsSyncWiring:
         d._shared_settings.status.return_value = ('unreachable', 0)
         with patch('resources.lib.service.daemon.time.strftime', return_value='21:05'):
             d._check_settings_sync(force=True)
-        assert self._sync_props(d) == {'State': 'unreachable', 'Checked': '21:04', 'Waiting': '0'}
+        assert self._sync_props(d) == {'State': 'unreachable', 'Checked': '21:04', 'Waiting': '0',
+                                       'Box': 'box-me', 'Groups': 'tracking,look'}
 
     def test_status_properties_cleared_when_sync_stops(self):
         d = self._daemon()
@@ -961,6 +967,26 @@ class TestSettingsSyncWiring:
         d._shared_settings.status.return_value = ('unreachable', 0)
         d._on_settings_changed()
         assert self._sync_props(d)['State'] == 'unreachable'
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_groups_are_published_after_merged_values_are_handled(self, mock_load, _sync):
+        # The window writes the next switch once it sees the groups; handling
+        # the merged values writes settings too, and must be done by then.
+        d = self._daemon()
+        order = []
+        mock_load.return_value = MagicMock(include_positioned_specials=False,
+                                           maintainsmartplaylist=False)
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.return_value = ''
+        d._shared_settings.on_local_change.return_value = ['theme']
+        with patch.object(type(d), '_apply_received_settings',
+                          side_effect=lambda keys: order.append('handled')), \
+                patch.object(type(d), '_publish_sync_status',
+                             side_effect=lambda: order.append('published')):
+            d._on_settings_changed()
+        assert order == ['handled', 'published']
 
     def test_join_notification_names_the_group(self):
         from resources.lib.service import daemon as dmod

@@ -935,9 +935,13 @@ class SharedDatabase:
                     PRIMARY KEY (box_id, group_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """)
+            # Not simply 0: an older backup put back over this database can take
+            # the counter away and leave the rows, and a change numbered below
+            # them would never reach the other boxes.
             cursor.execute(f"""
-                INSERT IGNORE INTO {self._table('sync_metadata')}
-                (key_name, int_value) VALUES ('settings_rev', 0)
+                INSERT IGNORE INTO {self._table('sync_metadata')} (key_name, int_value)
+                SELECT 'settings_rev', COALESCE(MAX(rev), 0)
+                FROM {self._table('shared_settings')}
             """)
             # The epoch changes when the sync data is cleared, which tells
             # every box to join again instead of trusting its saved state.
