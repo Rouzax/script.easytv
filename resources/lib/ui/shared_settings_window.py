@@ -23,6 +23,7 @@ Logging:
 from __future__ import annotations
 
 import os
+import threading
 from typing import Dict, List, Optional, cast
 
 import xbmc
@@ -73,6 +74,7 @@ _KODI_CANCEL = 222
 # database went away, and the next check of the service joins the group.
 JOIN_WAIT_MS = 10000
 _JOIN_POLL_MS = 100
+_STATUS_INTERVAL_S = 1.0
 
 
 def _home() -> xbmcgui.Window:
@@ -167,6 +169,7 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
 
     labels: Dict[str, SettingLabels]
     _filled = False
+    _reachable = True
 
     def onInit(self) -> None:
         # Kodi runs onInit again when the window on top of this one closes.
@@ -175,21 +178,28 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         self._filled = True
         _label_button(self, CLOSE, xbmc.getLocalizedString(_KODI_CLOSE))
         # The database may take a moment: the groups are on screen before it.
-        self._show(None, reachable=True)
+        self._show(None)
         self.setFocusId(LIST)
         self._refresh()
 
     def _refresh(self) -> None:
         devices = read_devices()
-        self._show(devices, reachable=devices is not None)
+        self._reachable = devices is not None
+        self._show(devices)
 
-    def _show(self, devices: Optional[List[Device]], reachable: bool) -> None:
+    def update_status(self) -> None:
+        """Show how sync is doing right now."""
         home = _home()
+        self.setProperty('EasyTV.Shared.Status', status_line(
+            home.getProperty(PROP_SYNC_STATE), home.getProperty(PROP_SYNC_CHECKED),
+            int(home.getProperty(PROP_SYNC_WAITING) or 0), self._reachable, lang))
+
+    def _show(self, devices: Optional[List[Device]]) -> None:
         rows = cast(xbmcgui.ControlList, self.getControl(LIST))
         position = max(rows.getSelectedPosition(), 0)
         items = []
         for row in group_rows(active_groups(fresh_addon()), devices,
-                              home.getProperty(PROP_SYNC_BOX), self.labels, lang):
+                              _home().getProperty(PROP_SYNC_BOX), self.labels, lang):
             item = xbmcgui.ListItem(row.name)
             item.setProperty('group', row.group)
             item.setProperty('state', row.state)
@@ -199,9 +209,7 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         rows.reset()
         rows.addItems(items)
         rows.selectItem(position)
-        self.setProperty('EasyTV.Shared.Status', status_line(
-            home.getProperty(PROP_SYNC_STATE), home.getProperty(PROP_SYNC_CHECKED),
-            int(home.getProperty(PROP_SYNC_WAITING) or 0), reachable, lang))
+        self.update_status()
 
     def onClick(self, controlId: int) -> None:
         if controlId == CLOSE:
@@ -219,6 +227,11 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
             self.close()
 
 
+def _follow_status(window: SharedSettingsWindow, closed: threading.Event) -> None:
+    while not closed.wait(_STATUS_INTERVAL_S):
+        window.update_status()
+
+
 def show_shared_settings() -> None:
     """Show the window until the user closes it."""
     settings_xml = os.path.join(
@@ -228,5 +241,15 @@ def show_shared_settings() -> None:
     window.setProperty('EasyTV.Shared.Heading', lang(32830))
     window.setProperty('EasyTV.Shared.Intro', lang(32858))
     ui.publish_theme()
-    window.doModal()
+    # Sync may still be starting when the window opens, right after it was
+    # switched on, and goes on checking while the window is open.
+    closed = threading.Event()
+    follower = threading.Thread(target=_follow_status, args=(window, closed), daemon=True)
+    follower.start()
+    try:
+        window.doModal()
+    finally:
+        # The thread holds the window: it has to end before the script does.
+        closed.set()
+        follower.join()
     del window

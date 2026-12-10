@@ -308,6 +308,19 @@ def test_waits_until_the_service_took_the_switch(kodi):
     assert done_after <= kodi.slept < win.JOIN_WAIT_MS
 
 
+def test_status_line_follows_the_service_while_the_window_is_open(kodi):
+    # Opened right after sync was switched on, the service is still starting.
+    window = win.SharedSettingsWindow("x.xml", "")
+    shown = {}
+    window.setProperty = shown.__setitem__
+    kodi.home["EasyTV.Sync.State"] = ""
+    window.update_status()
+    assert shown["EasyTV.Shared.Status"] == "Settings sync is starting"
+    kodi.home["EasyTV.Sync.State"] = "ok"
+    window.update_status()
+    assert shown["EasyTV.Shared.Status"] == "Connected, last checked 21:04"
+
+
 def test_gives_up_waiting_for_a_service_that_does_not_answer(kodi):
     kodi.service_joins = False
     _choose("look")
