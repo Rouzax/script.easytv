@@ -43,7 +43,7 @@ Logging:
         - settings_sync.leave (INFO): Group switched off, values kept
         - settings_sync.receive (INFO): Settings received from another box
         - settings_sync.send (INFO): A user edit sent to the other boxes
-        - settings_sync.send_failed (WARNING): Edit kept as pending
+        - settings_sync.send_failed (WARNING): Edits kept as pending
         - settings_sync.pending_lost (INFO): A pending edit lost to a newer one
         - settings_sync.unsent_found (INFO): An edit no send saw, queued to send
         - settings_sync.value_rejected (WARNING): Invalid value in the database
@@ -272,6 +272,10 @@ class SharedSettings:
             # Before anything is sent: a group switched off in this save must
             # not send what else the save changed.
             changed = self._leave_groups(active)
+            kept: List[str] = []
+            error = "shared database unavailable"
+            # Asked once, when there is something to send.
+            online: Optional[bool] = None
             for key in self._keys():
                 if key in self._applying:
                     continue
@@ -281,14 +285,24 @@ class SharedSettings:
                     continue
                 changed = True
                 seen = self._seen_rev(key)
-                try:
-                    self._send(key, current, if_rev_at_most=None)
-                    self._state.pending.pop(key, None)
-                except Exception as e:
-                    self._state.pending[key] = seen
-                    self._reachable = False
-                    log.warning("Settings edit kept to send later",
-                                event="settings_sync.send_failed", key=key, error=str(e))
+                if online is None:
+                    online = self._db.is_available()
+                if online:
+                    try:
+                        self._send(key, current, if_rev_at_most=None)
+                        self._state.pending.pop(key, None)
+                        continue
+                    except Exception as e:
+                        # With the database host gone every further try would
+                        # hold up the service for its connect timeouts.
+                        online = False
+                        error = str(e)
+                self._state.pending[key] = seen
+                kept.append(key)
+            if kept:
+                self._reachable = False
+                log.warning("Settings edits kept to send later",
+                            event="settings_sync.send_failed", keys=kept, error=error)
             if changed:
                 self._save()
             if self._listed_groups != set(active):
@@ -568,6 +582,8 @@ class SharedSettings:
         """
         value = validate_value(key, raw)
         if value is None:
+            # It replaced the value that was waiting, so nothing is left to apply.
+            self._state.deferred.pop(key, None)
             if (key, rev) not in self._rejected:
                 self._rejected.add((key, rev))
                 log.warning("Invalid shared setting ignored",
