@@ -528,7 +528,7 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 | `settings_sync.receive` | INFO | Settings another box saved were applied here. Fields: `keys`, `rev` |
 | `settings_sync.stop_error` | DEBUG | Sync was switched off, but this device could not be taken off the other devices' lists; it disappears there after 30 days. Field: `error` |
 | `settings_sync.send` | INFO | A user edit was sent to the other boxes. Fields: `key`, `rev` |
-| `settings_sync.send_failed` | WARNING | An edit could not be sent and is kept to send later. Fields: `key`, `error` |
+| `settings_sync.send_failed` | WARNING | Edits could not be sent and are kept to send later. Fields: `keys`, `error` |
 | `settings_sync.unsent_found` | INFO | A setting changed while the database was down at start, or while sync was off, was found and will be sent. Field: `key` |
 | `settings_sync.pending_lost` | INFO | An unsent edit was dropped: another box changed the same setting first (fields `key`, `seen_rev`), or the sync data was cleared (field `reason=epoch`) |
 | `settings_sync.value_rejected` | WARNING | A value in the shared database failed validation and was not applied; logged once per setting and revision. Fields: `key`, `rev`, `length` |

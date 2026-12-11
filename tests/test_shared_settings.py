@@ -372,6 +372,23 @@ def test_deferred_key_applies_after_dialog_closes(db, tmp_path):
     assert box.store.values[PS] == 'true' and box.state.deferred == {}
 
 
+def test_waiting_value_replaced_by_a_refused_one_stops_waiting(db, tmp_path):
+    db.put('theme', '2')
+    box = _joined(db, tmp_path, theme='0')
+    box.notify.reset_mock()
+    box.flags['playing'] = True
+    _switch(box, True)
+    box.sync.check()
+    assert box.sync.status() == ('waiting', 1)
+    db.put('theme', '99')
+    box.flags['playing'] = False
+    box.sync.check()
+    assert box.sync.status() == ('ok', 0)
+    assert box.store.values['theme'] == '0'
+    # The join counts as announced: nothing is left to wait for.
+    assert 'look' not in box.state.unannounced
+
+
 def test_deferred_key_dropped_when_row_not_newer(db, tmp_path):
     box = _joined(db, tmp_path)
     sets_before = len(box.store.sets)
@@ -467,6 +484,51 @@ def test_send_failure_goes_to_pending(db, tmp_path):
     assert db.rows[(ADDON_ID, PS)][0] == 'true'
     assert db.writes[-1][3] == seen
     assert box.state.pending == {}
+
+
+def _edit_four_keys(box):
+    edits = {'theme': '2', 'view_style': '1', 'sort_by': '3', 'window_length': '7'}
+    box.store.values.update(edits)
+    return edits
+
+
+def test_one_failed_send_keeps_the_other_edits_without_trying(db, tmp_path):
+    # With the database host gone every attempt waits for connect timeouts.
+    box = _joined(db, tmp_path)
+    _switch(box, True)
+    box.sync.on_local_change()
+    edits = _edit_four_keys(box)
+    db.calls.clear()
+    with patch.object(db, 'write_setting', side_effect=ConnectionError("gone")) as write:
+        box.sync.on_local_change()
+    assert write.call_count == 1
+    assert set(box.state.pending) == set(edits)
+    box.sync.check()
+    assert {k: db.rows[(ADDON_ID, k)][0] for k in edits} == edits
+    assert box.state.pending == {}
+
+
+def test_edits_are_kept_without_a_send_while_the_database_is_unavailable(db, tmp_path):
+    box = _joined(db, tmp_path)
+    _switch(box, True)
+    box.sync.on_local_change()
+    edits = _edit_four_keys(box)
+    db.fail = True
+    db.calls.clear()
+    with patch.object(mod, 'log') as log:
+        box.sync.on_local_change()
+    assert db.calls == []
+    assert set(box.state.pending) == set(edits)
+    assert log.warning.call_count == 1
+    assert log.warning.call_args.kwargs['event'] == 'settings_sync.send_failed'
+    assert sorted(log.warning.call_args.kwargs['keys']) == sorted(edits)
+
+
+def test_saving_other_settings_does_not_ask_for_the_database(db, tmp_path):
+    box = _joined(db, tmp_path)
+    with patch.object(db, 'is_available') as available:
+        box.sync.on_local_change()
+    available.assert_not_called()
 
 
 def test_pending_sent_conditionally_and_newer_peer_wins(db, tmp_path):
