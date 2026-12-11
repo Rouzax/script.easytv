@@ -57,10 +57,11 @@ Logging:
     Uses xbmc.log() directly (not StructuredLogger) due to import constraints.
 """
 
+import json
 import os
 import shutil
 import sys
-from typing import NoReturn, Optional
+from typing import Any, Dict, NoReturn, Optional
 from xml.etree import ElementTree as et
 
 import xbmc
@@ -104,10 +105,57 @@ def errorHandle(exception: Exception, trace: object, path_to_clean: Optional[str
     sys.exit()
 
 
+def _rpc(method: str, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Run a JSON-RPC method; its result, or {} when there is none."""
+    response = json.loads(xbmc.executeJSONRPC(json.dumps(
+        {"jsonrpc": "2.0", "id": 1, "method": method, "params": params})))
+    result = response.get('result')
+    return result if isinstance(result, dict) else {}
+
+
+def _icon_choice() -> str:
+    """The icon chosen in the clone's settings, '' when there is none."""
+    try:
+        return xbmcaddon.Addon(san_name).getSetting('icon_choice')
+    except RuntimeError:
+        return ''  # Kodi does not load a disabled add-on
+
+
+def _set_icon(choice: str) -> None:
+    """
+    Give the updated clone its own icon: the user's, or the default one.
+
+    The copied icon.png is the main add-on's, which may be a choice made
+    there. A built-in icon whose saved copy is missing is saved again.
+    """
+    icon = os.path.join(new_path, 'icon.png')
+    saved = xbmcvfs.translatePath(f'special://profile/addon_data/{san_name}/custom_icon.png')
+    shutil.copy2(os.path.join(new_path, 'icon_default.png'), icon)
+
+    prefix, _, name = choice.partition(':')
+    built_in = os.path.join(new_path, 'resources', 'icons', name)
+    if (not os.path.isfile(saved) and prefix == 'built-in'
+            and name == os.path.basename(name) and os.path.isfile(built_in)):
+        shutil.copy2(built_in, icon)
+        os.makedirs(os.path.dirname(saved), exist_ok=True)
+        shutil.copy2(built_in, saved)
+    elif os.path.isfile(saved):
+        shutil.copy2(saved, icon)
+
+
+def _forget_cached_icon() -> None:
+    """Kodi shows its cached copy of a replaced picture for a day or longer."""
+    found = _rpc('Textures.GetTextures', {
+        "filter": {"field": "url", "operator": "contains", "value": san_name}})
+    for texture in found.get('textures', []):
+        _rpc('Textures.RemoveTexture', {"textureid": texture['textureid']})
+
+
 def Main():
     # Show modal progress dialog during file operations
     progress = xbmcgui.DialogProgress()
     progress.create("EasyTV", "Updating clone...")
+    icon_choice = _icon_choice()
     
     try:
         progress.update(10, "Removing old files...")
@@ -212,20 +260,19 @@ def Main():
             with open(skin_file, 'w', encoding='utf-8') as f:
                 f.write(content.replace('$ADDON[script.easytv ', f'$ADDON[{san_name} '))
 
-    # Restore custom icon if one was set before the update
-    custom_icon_path = xbmcvfs.translatePath(
-        f'special://profile/addon_data/{san_name}/custom_icon.png'
-    )
-    if os.path.isfile(custom_icon_path):
-        shutil.copy2(custom_icon_path, os.path.join(new_path, 'icon.png'))
-        _log(f"Restored custom icon for {san_name}")
+    # An icon is not worth failing an update for
+    try:
+        _set_icon(icon_choice)
+        _forget_cached_icon()
+    except Exception as e:
+        _log(f"Clone icon not restored: {e}", xbmc.LOGWARNING)
 
     # Force Kodi to re-scan the addons directory and re-read addon.xml from disk,
     # refreshing the in-memory metadata cache before the disable/enable cycle
     try:
         progress.update(85, "Scanning for changes...")
-        xbmc.executebuiltin('UpdateLocalAddons')
-        xbmc.sleep(3000)
+        # The second argument waits for the scan to finish
+        xbmc.executebuiltin('UpdateLocalAddons', True)
 
         progress.update(92, "Registering with Kodi...")
         _log(f"Toggling addon registration: {san_name}")

@@ -159,6 +159,14 @@ EasyTV is sluggish on your device.
 
 ---
 
+### New Clone Is Disabled
+
+After creating a clone, EasyTV says that Kodi did not enable it.
+
+**Solution:** The clone is complete, only switched off. Go to Kodi's **Settings → Add-ons → My add-ons → Program add-ons**, select the clone, and choose **Enable**. If it isn't listed yet, restart Kodi first.
+
+---
+
 ### Clone Won't Update
 
 After updating EasyTV, a clone still shows old behavior.

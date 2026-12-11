@@ -137,7 +137,7 @@ Events follow the pattern: `domain.action`
 | `playback` | Video playback      | `playback.start`, `playback.fallback`                |
 | `playlist` | Playlist operations | `playlist.create`, `playlist.start`, `playlist.fail` |
 | `next`     | Next episode logic  | `next.pick`, `next.fallback`                         |
-| `clone`    | Clone operations    | `clone.create`, `clone.update`, `clone.fail`         |
+| `clone`    | Clone operations    | `clone.create`, `clone.fail`, `clone.register_fail`  |
 | `export`   | Episode export      | `export.start`, `export.complete`, `export.fail`     |
 | `ui`       | User interface      | `ui.open`, `ui.select`, `ui.surprise`, `ui.fallback` |
 | `selector` | Show selector, guided-question genre preset picker | `selector.save`, `selector.crash`, `selector.genres_open`, `selector.genres_save` |

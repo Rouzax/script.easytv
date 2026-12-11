@@ -44,7 +44,7 @@ Logging:
     Events:
         - clone.create (INFO): Clone created successfully
         - clone.fail (ERROR): Clone creation failed
-        - clone.register_fail (WARNING): Addon re-registration failed
+        - clone.register_fail (WARNING): Kodi did not enable the new clone
 """
 
 import os
@@ -62,7 +62,17 @@ from resources.lib.constants import ADDON_ENABLE_DELAY_MS
 from resources.lib.ui.dialogs import show_confirm
 
 # Import shared utilities
-from resources.lib.utils import get_logger, lang, restart_addon, sanitize_filename
+from resources.lib.utils import (
+    get_logger,
+    json_query,
+    lang,
+    restart_addon,
+    sanitize_filename,
+)
+
+# How long Kodi may take to list a new add-on folder after its scan.
+_FIND_TIMEOUT_S = 10
+_FIND_POLL_MS = 250
 
 
 def _replace_in_file(filepath, replacements):
@@ -102,6 +112,36 @@ def errorHandle(exception: Exception, trace: object, new_path: Optional[str] = N
     if new_path:
         shutil.rmtree(new_path, ignore_errors=True)
     sys.exit()
+
+
+def _is_enabled(addon_id: str) -> Optional[bool]:
+    """Whether Kodi has the add-on enabled; None while it does not know it."""
+    return json_query({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "Addons.GetAddonDetails",
+        "params": {"addonid": addon_id, "properties": ["enabled"]},
+    }).get('addon', {}).get('enabled')
+
+
+def _register(addon_id: str) -> bool:
+    """
+    Make Kodi find and enable a new add-on folder; True when it is enabled.
+
+    Kodi registers a new folder as disabled, also after a restart, and
+    ignores enabling an add-on it has not found yet.
+    """
+    # The second argument waits for the scan to finish.
+    xbmc.executebuiltin('UpdateLocalAddons', True)
+    for _ in range(_FIND_TIMEOUT_S * 1000 // _FIND_POLL_MS):
+        if _is_enabled(addon_id) is not None:
+            break
+        xbmc.sleep(_FIND_POLL_MS)
+    restart_addon(addon_id, ADDON_ENABLE_DELAY_MS)
+    if _is_enabled(addon_id):
+        return True
+    log.warning("Clone not enabled by Kodi", event="clone.register_fail", addon_id=addon_id)
+    return False
 
 
 def Main():
@@ -272,26 +312,20 @@ def Main():
     # Notify Kodi to scan for new addons, then enable the clone
     try:
         progress.update(90, "Registering with Kodi...")
-        # First, tell Kodi to rescan the addons directory
-        xbmc.executebuiltin('UpdateLocalAddons')
-        # Give Kodi time to fully scan - this can take a few seconds on large libraries
-        xbmc.sleep(3000)
-        
-        progress.update(95, "Enabling clone...")
-        # Now enable the newly discovered addon
-        restart_addon(san_name, ADDON_ENABLE_DELAY_MS)
-        
-        # Give Kodi time to fully enable the addon
-        xbmc.sleep(1000)
+        enabled = _register(san_name)
         progress.update(100, "Complete!")
-            
     except Exception:
-        pass  # Silently ignore - addon will still work after Kodi restart
+        log.exception("Clone registration failed", event="clone.register_fail", addon_id=san_name)
+        enabled = False
     finally:
         progress.close()
 
     log.info("Clone created successfully", event="clone.create", name=clone_name, 
              addon_id=san_name, version=parent_version)
+
+    if not enabled:
+        dialog.ok('EasyTV', lang(32908))
+        return
 
     # Inform user that restart is needed for labels
     # Note: RestartApp doesn't work reliably on Windows (quits but doesn't relaunch)

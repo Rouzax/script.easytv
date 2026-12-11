@@ -1989,3 +1989,7 @@ msgstr ""
 msgctxt "#32907"
 msgid "Applying the change..."
 msgstr ""
+
+msgctxt "#32908"
+msgid "The copy was created, but Kodi did not enable it. You can enable it in Kodi's settings: Add-ons, My add-ons, Program add-ons."
+msgstr ""
