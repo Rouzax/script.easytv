@@ -155,7 +155,7 @@ def _make(source: str, folder: str, addon_id: str, name: str, version: str,
 
 def build_clone(source: str, target: str, addon_id: str, name: str, version: str,
                 progress: Callable[[int], None] = lambda _: None,
-                before_swap: Callable[[], None] = lambda: None) -> None:
+                before_swap: Callable[[], object] = lambda: None) -> None:
     """
     Build the clone and swap it in at ``target``.
 

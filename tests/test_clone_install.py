@@ -214,6 +214,28 @@ def test_failed_build_leaves_the_switch(kodi):
     assert kodi.values[MAIN]['shared_clones'] == json.dumps([CLONE_ID])
 
 
+def test_failed_swap_puts_the_switch_back(kodi, monkeypatch):
+    # The switch goes off just before the swap; a swap that then fails
+    # must not leave it off, as the message says nothing was changed.
+    kodi.values[MAIN]['shared_clones'] = json.dumps([CLONE_ID])
+
+    def build(*args, before_swap, **kwargs):
+        before_swap()
+        raise ci.CloneBuildError('swap failed')
+    monkeypatch.setattr(ci, 'build_clone', build)
+    assert not _install(kodi)
+    assert kodi.values[MAIN]['shared_clones'] == json.dumps([CLONE_ID])
+    assert kodi.messages == ['#32934']
+
+
+def test_failed_registration_puts_the_switch_back(kodi, monkeypatch):
+    kodi.values[MAIN]['shared_clones'] = json.dumps([CLONE_ID])
+    monkeypatch.setattr(ci, 'register_clone', lambda *a: False)
+    assert not _install(kodi)
+    assert kodi.values[MAIN]['shared_clones'] == json.dumps([CLONE_ID])
+    assert not kodi.clone.exists()
+
+
 def test_failed_install_logs_no_row_text(kodi, monkeypatch):
     # The values did not go in; sharing still brings them, as the join takes them.
     log = MagicMock()

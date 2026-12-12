@@ -104,16 +104,18 @@ def service_answers() -> bool:
         and home.getProperty(PROP_SYNC_STATE) not in ('', 'unreachable')
 
 
-def release_clone(addon_id: str) -> None:
+def release_clone(addon_id: str) -> bool:
     """
     Switch a clone off when it is still on, as a removed clone with the
-    same id can leave it, and wait until the service has left it.
+    same id can leave it, and wait until the service has left it; True
+    when it was on.
     """
     if addon_id not in shared_clone_ids(fresh_addon()):
-        return
+        return False
     set_clone_shared(addon_id, False)
     if service_answers():
         _wait_for_service(addon_id, False, PROP_SYNC_CLONES)
+    return True
 
 
 def share_clone(addon_id: str) -> None:
@@ -216,11 +218,21 @@ def install_clone(addon_id: str, name: str, rows: Mapping[str, Tuple[str, int]])
     target = os.path.join(_addons(), addon_id)
     progress = xbmcgui.DialogProgress()
     progress.create('EasyTV', name)
+    released: List[bool] = []
+
+    def unrelease() -> None:
+        # The failure message says nothing changed: a switch turned off
+        # for the swap goes back on.
+        if any(released):
+            set_clone_shared(addon_id, True)
+
     try:
         try:
             build_clone(main.getAddonInfo('path'), target, addon_id, name, version,
-                        progress=progress.update, before_swap=lambda: release_clone(addon_id))
+                        progress=progress.update,
+                        before_swap=lambda: released.append(release_clone(addon_id)))
         except CloneBuildError as error:
+            unrelease()
             log.error("Clone not installed", event="clone.install_fail", addon_id=addon_id,
                       error=str(error))
             dialog.ok('EasyTV', lang(32934))
@@ -234,6 +246,7 @@ def install_clone(addon_id: str, name: str, rows: Mapping[str, Tuple[str, int]])
             if not enabled:
                 discard_clone(target, addon_id)
         if not enabled:
+            unrelease()
             log.error("Clone not installed", event="clone.install_fail", addon_id=addon_id,
                       error='not enabled')
             dialog.ok('EasyTV', lang(32934))
