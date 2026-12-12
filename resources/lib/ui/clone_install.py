@@ -133,7 +133,7 @@ def adopt_shared_clone(addon_id: str,
     Write the shared values into a clone that is not shared yet.
 
     Settings that differ are written, then the empty playlist and icon
-    choices filled in, then the icon. Every key is read back through a
+    choices filled in, then the icon the clone's choice names. Every key is read back through a
     fresh object; returns the keys stored and the keys that did not stick.
     """
     clone = fresh_addon(addon_id)
@@ -147,13 +147,14 @@ def adopt_shared_clone(addon_id: str,
     chooser = fresh_addon(addon_id)
     for key in apply_choices(chooser, rows, xbmcvfs.exists):
         wanted[key] = chooser.getSetting(key)
-    if 'icon_choice' in wanted:
-        target = os.path.join(xbmcvfs.translatePath('special://home/addons'), addon_id)
-        try:
-            set_clone_icon(target, addon_id, wanted['icon_choice'])
-        except OSError as e:
-            log.warning("Clone icon not set", event="clone.icon_fail", addon_id=addon_id,
-                        error=type(e).__name__)
+    # Also when the choice was already there: the build put the default
+    # icon in place, and settings left by an earlier install name another.
+    target = os.path.join(xbmcvfs.translatePath('special://home/addons'), addon_id)
+    try:
+        set_clone_icon(target, addon_id, chooser.getSetting('icon_choice'))
+    except OSError as e:
+        log.warning("Clone icon not set", event="clone.icon_fail", addon_id=addon_id,
+                    error=type(e).__name__)
     check = fresh_addon(addon_id)
     stored = [key for key, value in wanted.items() if check.getSetting(key) == value]
     failed = [key for key in wanted if key not in stored]

@@ -318,6 +318,8 @@ def test_reinstall_with_old_settings(kodi):
     assert values['theme'] == '3'
     assert values['user_playlist_path'] == PL + 'Mine.xsp'
     assert values['icon_choice'] == 'built-in:icon-nightfall.png'
+    with open(os.path.join(REPO_ICONS, 'icon-nightfall.png'), 'rb') as f:
+        assert (kodi.clone / 'icon.png').read_bytes() == f.read()
 
 
 def test_missing_playlist_is_mentioned(kodi):
