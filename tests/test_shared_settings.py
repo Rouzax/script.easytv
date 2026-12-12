@@ -1746,3 +1746,71 @@ def test_start_keeps_stored_clone_states(db, tmp_path):
     restarted = Box(db, tmp_path)
     restarted.start()
     assert restarted.clone_state(CL).joined == {'clone'}
+
+
+# --- whole-branch review -------------------------------------------------------
+
+def test_clone_turned_off_and_on_again_gets_its_marker(db, tmp_path):
+    db.put('theme', '2', CL)
+    box = _shared_clone_box(db, tmp_path)
+    db.other_clones = {}
+    box.share()
+    box.sync.on_local_change()
+    _remake(box, CL)
+    box.share(CL)
+    box.sync.on_local_change()
+    assert box.clones[CL].values.get('sync_joined') == 'true'
+    box.edit_clone(CL, 'theme', '3')
+    with _logs() as log:
+        for _ in range(3):
+            box.sync.check_clone_edits()
+            box.sync.check()
+            box.sync.check_clones()
+    assert 'settings_sync.settings_lost' not in _events(log)
+    assert box.clones[CL].values['theme'] == '3'
+    assert db.rows[(CL, 'theme')][0] == '3'
+
+
+def test_clone_save_during_its_run_is_sent(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.put('view_style', '1', 'script.easytv.other')  # a new revision: the clone receives
+    orig = db.get_setting_rows
+    done = []
+
+    def rows(addon_id, ids, since=0):
+        found = orig(addon_id, ids, since)
+        if addon_id == CL and not done:
+            done.append(1)
+            box.edit_clone(CL, 'theme', '3')   # the user closes the settings screen now
+        return found
+    db.get_setting_rows = rows
+    box.sync.check_clones()
+    db.get_setting_rows = orig
+    for _ in range(2):
+        box.sync.check_clone_edits()
+    assert db.rows[(CL, 'theme')][0] == '3'
+
+
+def test_idle_clone_watch_touches_no_file(db, tmp_path):
+    from resources.lib.service import sync_state
+    box = _joined(db, tmp_path)
+    reads = []
+    real = sync_state._read
+    with patch.object(sync_state, '_read', side_effect=lambda p: reads.append(p) or real(p)), \
+            patch.object(sync_state, 'save_sync_state') as save:
+        for _ in range(3):
+            box.sync.check_clone_edits()
+    assert reads == [] and not save.called
+
+
+def test_clone_switched_off_while_database_is_down_sends_nothing(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.fail = True
+    box.share()
+    with _logs():
+        box.sync.on_local_change()
+    db.fail = False
+    box.edit_clone(CL, 'theme', '3')
+    with _logs():
+        box.sync.check_clone_edits()
+    assert db.rows.get((CL, 'theme'), ('x',))[0] != '3'

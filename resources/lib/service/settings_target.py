@@ -256,6 +256,10 @@ class SettingsTarget:
             self.state.unannounced.pop(group, None)
             log.info("Stopped sharing settings", event="settings_sync.leave", group=group,
                      **self._log_ids)
+        if not self.state.joined:
+            # The settings may be replaced before the next join (a clone
+            # removed and made again), and that join has to set the marker.
+            self.state.marked = False
         return bool(left)
 
     def send_edits(self, active: Sequence[str]) -> Tuple[bool, bool]:

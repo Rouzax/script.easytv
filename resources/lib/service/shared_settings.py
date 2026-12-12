@@ -342,9 +342,9 @@ class SharedSettings:
         last handled. True when something was sent or applied. Never raises.
         """
         with self._lock:
-            if not self._reconciled:
+            if not self._reconciled or not self._active_clones:
                 return False
-            changed = False
+            changed = looked = False
             for cid in sorted(self._active_clones):
                 mtime = self._settings_mtime(cid)
                 if mtime == self._clone_mtimes.get(cid):
@@ -356,16 +356,18 @@ class SharedSettings:
                 if self._availability(cid) != READY:
                     continue
                 target = self._clones[cid]
+                looked = True
                 try:
                     target.new_look()
                     sent, failed = target.send_edits([CLONE_GROUP])
                     if failed:
                         self._reachable = False
-                    changed = self._clone_done(cid, target) or sent or changed
+                    changed = self._clone_done(cid, target, mtime) or sent or changed
                     self._clone_works(cid)
                 except Exception as e:
                     self._clone_failed(cid, target, e)
-            self._save()
+            if looked:
+                self._save()
             return changed
 
     def local_write(self, setting_id: str, value: str, id_moves: Dict[str, str]) -> None:
@@ -399,11 +401,17 @@ class SharedSettings:
         return any(cid in device.clones for device in self._db.get_devices()
                    if device.box_id != self._box_id)
 
-    def _clone_done(self, cid: str, target: SettingsTarget) -> bool:
-        """After a run or a send: remember the file time and what changed."""
+    def _clone_done(self, cid: str, target: SettingsTarget, mtime: int) -> bool:
+        """
+        After a run or a send: remember the file time and what changed.
+
+        ``mtime`` is the time read before the settings were: a save during
+        the run must still look new to the next watch. The run's own writes
+        then cost one send that finds nothing.
+        """
         # A held look sent nothing; its edits must still be noticed later.
         if not target.held:
-            self._clone_mtimes[cid] = self._settings_mtime(cid)
+            self._clone_mtimes[cid] = mtime
         applied = target.take_applied()
         if applied or target.take_joined():
             self._clone_applied.setdefault(cid, set()).update(applied)
@@ -430,8 +438,13 @@ class SharedSettings:
     def _sync_clones(self, clone_ids: List[str]) -> None:
         """Sync the shared clones and leave the others. Never raises."""
         self._handled_clones = clone_ids
+        # Leaving is local: a clone switched off while the database is down
+        # must not go on sending the edits the watch notices.
+        for cid, target in self._clones.items():
+            if cid not in clone_ids and target.state.joined:
+                target.leave([])
+        self._active_clones &= set(clone_ids)
         if not clone_ids and not self._listed_clones and not self.sharing_clones():
-            self._active_clones = set()
             return
         try:
             self._connect()
@@ -441,9 +454,6 @@ class SharedSettings:
             log.debug("Clones not synced, database unavailable",
                       event="settings_sync.check_error", error=str(e))
             return
-        for cid, target in self._clones.items():
-            if cid not in clone_ids and target.state.joined:
-                target.leave([])
         listed: Dict[str, str] = {}
         complete = True
         for cid in clone_ids:
@@ -469,13 +479,14 @@ class SharedSettings:
                 self._clone_names[cid] = clean_name(
                     self._clone_factory(cid).getAddonInfo('name'), cid)
                 known = self._clone_mtimes.get(cid)
+                mtime = self._settings_mtime(cid)
                 if known is not None and target.state.joined and not self._settings_ui_open() \
-                        and self._settings_mtime(cid) != known:
+                        and mtime != known:
                     # The user's own save: sent as made, so a check that
                     # comes before the watch does not queue it conditionally.
                     target.send_edits([CLONE_GROUP])
                 target.sync([CLONE_GROUP], rev, epoch, queue_unsent=known is None)
-                self._clone_done(cid, target)
+                self._clone_done(cid, target, mtime)
                 self._clone_works(cid)
                 self._active_clones.add(cid)
             except Exception as e:
