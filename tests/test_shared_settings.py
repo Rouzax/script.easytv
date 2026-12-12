@@ -785,6 +785,29 @@ def test_first_receive_clears_unreconciled(db, tmp_path):
     assert 'tracking' in box.state.joined
 
 
+def test_catching_up_after_a_failed_start_is_logged(db, tmp_path):
+    db.fail = True
+    box = Box(db, tmp_path)
+    with _logs():
+        box.start()
+    db.fail = False
+    with _logs() as log:
+        box.sync.check()
+        box.sync.check()
+    caught = [c for c in log.info.call_args_list
+              if c.kwargs.get('event') == 'settings_sync.caught_up']
+    assert len(caught) == 1
+
+
+def test_a_normal_start_logs_no_catch_up(db, tmp_path):
+    box = Box(db, tmp_path)
+    with _logs() as log:
+        box.start()
+        box.sync.check()
+    assert not [c for c in log.info.call_args_list
+                if c.kwargs.get('event') == 'settings_sync.caught_up']
+
+
 def test_check_while_down_reports_nothing_and_keeps_state(db, tmp_path):
     box = _joined(db, tmp_path)
     db.fail = True
