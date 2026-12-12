@@ -204,9 +204,10 @@ def _swap(build: str, target: str, old: str) -> None:
         _rename(build, target)
     except BaseException as error:
         if had_old and not os.path.isdir(target):
-            # One rename: retries could be cut off while Kodi stops the script.
+            # While Kodi stops the script only one rename fits before it is
+            # cut off; after a plain failure a file can still be held open.
             try:
-                _rename(old, target, retry=False)
+                _rename(old, target, retry=isinstance(error, OSError))
             except OSError as put_back:
                 if isinstance(error, OSError):
                     raise CloneBuildError(

@@ -236,6 +236,25 @@ def test_failed_put_back_keeps_the_old_clone(kodi, monkeypatch):
     assert kodi.properties == {}
 
 
+def test_briefly_locked_put_back_is_tried_again(kodi, monkeypatch):
+    kodi.build(name='Old')
+    real = os.rename
+    calls = []
+
+    def rename(src, dst):
+        name = os.path.basename(src)
+        calls.append(name)
+        if name.startswith('easytv-build-') or calls.count(name) == 1 and name.startswith('easytv-old-'):
+            raise PermissionError('in use')
+        real(src, dst)
+    monkeypatch.setattr(cb.os, 'rename', rename)
+    with pytest.raises(cb.CloneBuildError):
+        kodi.build(name='New')
+    root = ET.parse(os.path.join(kodi.target(), 'addon.xml')).getroot()
+    assert root.get('name') == 'Old'
+    assert _temp_names(kodi) == []
+
+
 def test_locked_file_is_tried_again(kodi, monkeypatch):
     kodi.build(name='Old')
     real = os.rename
