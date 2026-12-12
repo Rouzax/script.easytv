@@ -272,9 +272,18 @@ If you're using [multi-instance sync](multi-instance-sync.md), these are the mos
 
 **Solutions:**
 1. Open **Shared settings...** on both devices and check that the clone is listed and **On** on each of them. A clone made with a different name is a different clone. A clone made with an older EasyTV whose name ended in a dot, such as "Kids.", can't be shared and is not listed: remove it and make it again.
-2. If the clone shows **Update first**, open it and choose **Update**. If it shows **Disabled**, enable it under **Add-ons → My add-ons**.
+2. If the clone shows **Update first**, select it there and choose **Update**, or open the clone and choose **Update**. If it shows **Disabled**, enable it under **Add-ons → My add-ons**.
 3. Close the clone's settings screen: a change is sent after the screen closes.
 4. Check that the setting can be shared: see [Sharing a Clone's Settings](multi-instance-sync.md#sharing-a-clones-settings).
+
+#### A Clone From Another Device Can't Be Installed
+
+**Symptoms:** In **Shared settings...**, a clone your other devices share has no **Install** button, or is not listed.
+
+**Solutions:**
+1. **Not listed:** check that the window's status line says "Connected". Clones that aren't installed are listed only while the shared database can be reached, and only when another device shares the clone (its switch is **On** there).
+2. **Name in use on this device:** something else on this device already has the clone's add-on id. See [Installing a Clone Another Device Shares](multi-instance-sync.md#installing-a-clone-another-device-shares).
+3. **A message about an unclosed bracket:** make a copy with another name on the device that shares it, and share that one instead.
 
 #### pymysql Missing
 

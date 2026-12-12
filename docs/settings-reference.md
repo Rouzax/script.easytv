@@ -421,7 +421,7 @@ See [Advanced Features](auto-generated-playlists.md) for details.
 | Setting | Options | Default | Description |
 |---------|---------|---------|-------------|
 | **Enable multi-instance sync** | On / Off | Off | Share watch progress across multiple Kodi devices via shared MySQL/MariaDB |
-| **Shared settings...** | (button) | (none) | Choose which groups of settings, and which clones, this device shares with your other devices. See [Shared Settings](multi-instance-sync.md#shared-settings) |
+| **Shared settings...** | (button) | (none) | Choose which groups of settings, and which clones, this device shares with your other devices; install clones your other devices share, and update outdated clones. See [Shared Settings](multi-instance-sync.md#shared-settings) |
 | **Clear sync data...** | (button) | (none) | Delete all shared sync data and reset revision counter |
 
 **Visibility:** "Shared settings..." and "Clear sync data..." only appear when "Enable multi-instance sync" is On.
