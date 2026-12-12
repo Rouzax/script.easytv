@@ -535,6 +535,12 @@ PROP_SYNC_CLONES_READY = "EasyTV.Sync.ClonesReady"
 # Set to "true" + clone id while that clone's script runs, so the Shared
 # settings window does not update it under it.
 PROP_CLONE_RUNNING_PREFIX = "EasyTV.Running."
+# + clone id: held while that clone is being built, so a second build
+# of the same id is refused instead of copying over it.
+PROP_CLONE_BUILD_PREFIX = "EasyTV.CloneBuild."
+# + clone id: the version an update just installed, so the clone's next
+# start does not ask for the same update again.
+PROP_UPDATE_COMPLETE_PREFIX = "EasyTV.UpdateComplete."
 # Background check of the synced settings: every 600 ticks of 100 ms (60 s)
 SETTINGS_SYNC_INTERVAL_TICKS = 600
 # How often the service looks for edits in shared clones' settings files

@@ -43,6 +43,7 @@ from resources.lib.constants import (
     PROP_SERVICE_HEARTBEAT,
     PROP_SERVICE_PATH,
     PROP_SERVICE_RUNNING,
+    PROP_UPDATE_COMPLETE_PREFIX,
     PROP_VERSION,
     SERVICE_HEARTBEAT_MAX_AGE_S,
     SERVICE_POLL_SLEEP_MS,
@@ -505,7 +506,7 @@ def _handle_version_mismatch(addon_version, addon_version_str, addon_id, script_
         # Check if we just completed an update - Kodi's addon cache may still report old version
         # Flag contains the target version we updated to, so we can detect if another update
         # happened after the flag was set (service moved past the flagged version)
-        update_flag = f'EasyTV.UpdateComplete.{addon_id}'
+        update_flag = PROP_UPDATE_COMPLETE_PREFIX + addon_id
         update_flag_version = window.getProperty(update_flag)
         if update_flag_version:
             if update_flag_version == service_version_str:

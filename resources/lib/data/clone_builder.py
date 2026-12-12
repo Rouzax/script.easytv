@@ -37,7 +37,12 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from resources.lib.constants import ADDON_ENABLE_DELAY_MS, KODI_HOME_WINDOW_ID
+from resources.lib.constants import (
+    ADDON_ENABLE_DELAY_MS,
+    KODI_HOME_WINDOW_ID,
+    PROP_CLONE_BUILD_PREFIX,
+    PROP_UPDATE_COMPLETE_PREFIX,
+)
 from resources.lib.utils import (
     ICON_PRESETS,
     get_logger,
@@ -76,7 +81,7 @@ def _home() -> xbmcgui.Window:
 
 
 def _lock_key(addon_id: str) -> str:
-    return f'EasyTV.CloneBuild.{addon_id}'
+    return PROP_CLONE_BUILD_PREFIX + addon_id
 
 
 def _take_lock(addon_id: str) -> None:
@@ -334,5 +339,5 @@ def update_clone(source: str, target: str, addon_id: str, version: str,
                     error=type(error).__name__)
     # Kodi may still report the old version for a while; the clone skips
     # its version check while this flag names the version it was updated to.
-    _home().setProperty(f'EasyTV.UpdateComplete.{addon_id}', version)
+    _home().setProperty(PROP_UPDATE_COMPLETE_PREFIX + addon_id, version)
     progress(100)
