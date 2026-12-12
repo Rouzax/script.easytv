@@ -2047,3 +2047,75 @@ def test_new_epoch_clears_the_choices(db, tmp_path):
     box.sync.check()
     box.sync.check_clones()
     assert _choice_rows(db) == {'user_playlist_path': KIDS_PL}
+
+
+def _counted_reads(box, cid):
+    """Count the Addon objects made for a clone's settings."""
+    store = box.clones[cid]
+    made = []
+    real = store.factory
+
+    def factory():
+        made.append(1)
+        return real()
+    store.factory = factory
+    return made
+
+
+def test_steady_clone_check_reads_its_settings_once(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    box.sync.check_clones()
+    made = _counted_reads(box, CL)
+    box.sync.check_clones()
+    # Its name, and one read for the marker and the choices.
+    assert len(made) == 2
+
+
+def test_clone_edit_checks_its_choices_once(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    box.sync.check_clones()
+    box.edit_clone(CL, 'user_playlist_path', PL + 'New.xsp')
+    db.writes.clear()
+    made = _counted_reads(box, CL)
+    # A check that finds the save sends the edits, then syncs.
+    box.sync.check_clones()
+    assert [w[0] for w in db.writes] == ['user_playlist_path']
+    # Name, marker and choices, the edits.
+    assert len(made) == 3
+
+
+def test_choice_edit_waits_while_the_database_is_down(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    box.sync.check_clones()
+    box.edit_clone(CL, 'user_playlist_path', PL + 'New.xsp')
+    box.edit_clone(CL, 'icon_choice', ICON)
+    db.fail = True
+    db.calls.clear()
+    box.sync.check_clone_edits()
+    assert 'write_setting' not in db.calls
+    db.fail = False
+    box.sync.check_clones()
+    assert _choice_rows(db)['user_playlist_path'] == PL + 'New.xsp'
+    assert _choice_rows(db)['icon_choice'] == ICON
+
+
+def test_failed_choice_send_stops_the_others(db, tmp_path):
+    # With the database gone, each further send would wait out its timeouts.
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    box.sync.check_clones()
+    box.edit_clone(CL, 'user_playlist_path', PL + 'New.xsp')
+    box.edit_clone(CL, 'icon_choice', ICON)
+    tried = []
+    real = db.write_setting
+
+    def write_setting(addon_id, setting_id, value, box_id, if_rev_at_most=None):
+        if setting_id in CHOICES:
+            tried.append(setting_id)
+            raise ConnectionError('lost')
+        return real(addon_id, setting_id, value, box_id, if_rev_at_most)
+    db.write_setting = write_setting
+    box.sync.check_clone_edits()
+    assert len(tried) == 1
+    db.write_setting = real
+    box.sync.check_clones()
+    assert _choice_rows(db)['icon_choice'] == ICON

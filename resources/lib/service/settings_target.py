@@ -193,7 +193,8 @@ class SettingsTarget:
             if pending:
                 log.info("Unsent settings edits dropped with the cleared data",
                          event="settings_sync.pending_lost", reason="epoch", **self._log_ids)
-        if not self._marker_ok():
+        read = self._reader()
+        if not self._marker_ok(read):
             return
         self.leave(active)
         if queue_unsent:
@@ -211,9 +212,21 @@ class SettingsTarget:
         if self.state.lost and all(group in self.state.joined for group in active):
             self.state.lost = False
         self._write_marker()
-        self._check_choices()
+        # The service writes no choice, so the object read before the
+        # receive still holds them.
+        self._check_choices(read=read, online=True)
 
-    def _marker_ok(self) -> bool:
+    def _reader(self) -> Callable[[], Any]:
+        """One Addon object for the reads of one run, made when first needed."""
+        made: List[Any] = []
+
+        def read() -> Any:
+            if not made:
+                made.append(self._addon_factory())
+            return made[0]
+        return read
+
+    def _marker_ok(self, read: Optional[Callable[[], Any]] = None) -> bool:
         """
         False when this look must send and change nothing: the marker of a
         joined add-on is gone. The second look in a row drops the state, so
@@ -221,7 +234,7 @@ class SettingsTarget:
         """
         if not (self.state.marked and self.state.joined):
             return True
-        if self._addon_factory().getSetting(SETTING_SYNC_JOINED) == 'true':
+        if (read or self._addon_factory)().getSetting(SETTING_SYNC_JOINED) == 'true':
             self._unmarked_looks = 0
             return True
         if not self._look_counted:
@@ -278,9 +291,10 @@ class SettingsTarget:
         # Before anything is sent: a group switched off in this save must
         # not send what else the save changed.
         changed = self.leave(active)
-        if not self._marker_ok() or self.state.lost:
+        read = self._reader()
+        if not self._marker_ok(read) or self.state.lost:
             return True, False
-        addon = self._addon_factory()
+        addon = read()
         kept: List[str] = []
         error = "shared database unavailable"
         # Asked once, when there is something to send.
@@ -313,7 +327,7 @@ class SettingsTarget:
                         event="settings_sync.send_failed", keys=kept, error=error,
                         **self._log_ids)
         elif online is not False:
-            changed = self._check_choices() or changed
+            changed = self._check_choices(read=read, online=online) or changed
         return changed, bool(kept)
 
     def record_local_write(self, key: str, value: str, id_moves: Dict[str, str]) -> bool:
@@ -383,10 +397,12 @@ class SettingsTarget:
         log.info("Joined shared settings", event="settings_sync.join", group=group,
                  changed={k: {'old': o, 'new': n} for k, (o, n) in changes.items()} or None,
                  **self._log_ids)
-        self._check_choices(rows, own_wins)
+        self._check_choices(rows, own_wins, online=True)
 
     def _check_choices(self, rows: Optional[Mapping[str, Tuple[str, int]]] = None,
-                       own_wins: Optional[bool] = None) -> bool:
+                       own_wins: Optional[bool] = None,
+                       read: Optional[Callable[[], Any]] = None,
+                       online: Optional[bool] = None) -> bool:
         """
         Send the choices that changed here. True when the state changed.
 
@@ -400,9 +416,18 @@ class SettingsTarget:
         """
         if not self._choice_keys or not self.state.joined:
             return False
-        addon = self._addon_factory()
+        addon = (read or self._addon_factory)()
         local = {key: local_choice(key, addon.getSetting(key)) for key in self._choice_keys}
         unsettled = [key for key in self._choice_keys if key not in self.state.choices]
+        if online is None and (unsettled and rows is None or any(
+                local[key] and self.state.choices.get(key) != local[key]
+                for key in self._choice_keys if key in self.state.choices)):
+            # Asked only when there is database work: a user's save with
+            # no synced edit has not reached the database yet, and with its
+            # host gone each call would wait out the connect timeouts.
+            online = self._db.is_available()
+        if online is False:
+            return False
         if unsettled and rows is None:
             rows = self._db.get_setting_rows(self.addon_id, unsettled, 0)
         if unsettled and own_wins is None:
@@ -416,12 +441,12 @@ class SettingsTarget:
                     continue
                 # An emptied choice leaves the stored one for other devices.
                 if value and not self._send_choice(key, value):
-                    continue
+                    break
             else:
                 shared = self._stored_choice(key, (rows or {}).get(key))
                 if value and value != shared and (not shared or own_wins) \
                         and not self._send_choice(key, value):
-                    continue
+                    break
             self.state.choices[key] = value
             changed = True
         return changed
