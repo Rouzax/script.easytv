@@ -138,34 +138,9 @@ This removes only the clone, and only on this device: the main EasyTV addon stay
 
 ---
 
-## Power User Pattern: Main as Service, Clones as Entry Points
+## Example: Clones as Home Menu Channels
 
-For advanced setups, you can use the main EasyTV addon purely as a background service manager while using clones as your actual entry points. This pattern is useful when you want different "channels" for different types of content.
-
-**Example setup:**
-
-| Addon | Purpose | Configuration |
-|-------|---------|---------------|
-| **Main EasyTV** | Background service only | Filters to master playlist, generates smart playlists, never launched directly |
-| **EasyTV - In Progress** | Continue watching | Launches to Browse Mode, sorted by last watched |
-| **EasyTV - Season Premiere** | New seasons | Filters to Season Premieres playlist |
-| **EasyTV - Show Premiere** | New shows to start | Filters to Show Premieres playlist |
-| **EasyTV - Bedtime** | A saved mood | [Guided questions](guided-questions.md) on, with **Genres** and **Episode length** set to **Ask** (or **Pre-set** for a fully silent launch) and the rest set to **Skip** |
-
-**Benefits:**
-
-- Each clone can be added to your home screen as a separate menu item
-- Different filters for different viewing moods
-- Main addon handles all background work and smart playlist generation
-- Smart playlists inherit the main addon's show filter (if enabled)
-
-**Setup steps:**
-
-1. Configure the main addon's show filter to your master playlist
-2. Enable smart playlist export and "Apply show filter to smart playlists" on the main addon
-3. Create clones for each "channel" you want
-4. Configure each clone with its own filter or launch behavior
-5. Add clones to your skin's home menu
+A common setup uses the main add-on for the background work and one clone per viewing mood as home menu entries: one for the shows you are in the middle of, one for new seasons, one for shows you haven't started, and one that asks what you are in the mood for. [Example Setup](example-setups.md) walks through such a setup with every setting it uses.
 
 ---
 
@@ -173,6 +148,7 @@ For advanced setups, you can use the main EasyTV addon purely as a background se
 
 - **[Settings Reference](settings-reference.md):** All EasyTV settings
 - **[Multi-Instance Sync](multi-instance-sync.md):** Sharing a clone's settings between your devices
-- **[Auto-Created Smart Playlists](auto-generated-playlists.md):** Apply show filter to smart playlists for the Power User Pattern
+- **[Example Setup](example-setups.md):** Four clones as home menu channels, step by step
+- **[Auto-Created Smart Playlists](auto-generated-playlists.md):** Apply show filter to smart playlists
 - **[Smart Playlist Integration](smart-playlist-integration.md):** Filter strategies that pair with clones
 - **[Menu Icons](menu-icons.md):** Matching home-menu icons for each clone
