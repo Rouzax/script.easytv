@@ -10,325 +10,150 @@
 """
 EasyTV Clone Creation
 
-This module creates independent "clones" of EasyTV that allow users to have
-multiple Home menu items, each with their own separate settings.
+Creates an independent "clone" of EasyTV: another Home menu item with its
+own settings, under the add-on id ``script.easytv.<name>``.
 
-Clone Lifecycle:
-    1. Creation:
-       - User triggers via "Create Clone" in EasyTV settings
-       - Dialog prompts for a name (e.g., "Kids Shows", "Night Mode")
-       - A new addon folder is created: script.easytv.<sanitized_name>
-       
-    2. File Structure:
-       - Copies entire EasyTV addon to new location
-       - Removes service.py (clones don't run background services)
-       - Removes clone.py (clones can't create sub-clones)
-       - Replaces addon.xml and settings.xml with clone-specific versions
-       - Updates Python files to reference the new addon ID
-       
-    3. Registration:
-       - Disables and re-enables the new addon to register with Kodi
-       - Clone appears in Video Addons with the user's chosen name
-       
-    4. Usage:
-       - Each clone has independent settings (stored in userdata)
-       - All clones share the same background service from main EasyTV
-       - Clones can be updated when main EasyTV updates (via update_clone.py)
-       - Clones can be removed by uninstalling from Kodi addon manager
+The user confirms and names the clone; ``data/clone_builder`` builds it
+from this EasyTV, swaps it into the add-ons folder and makes Kodi enable
+it. Clones run no service of their own and cannot make clones; they are
+updated with update_clone.py when EasyTV updates. A clone's settings live
+in its userdata folder, so updates keep them.
 
-Note: Settings are stored in Kodi's userdata folder per-addon, so clones
-maintain their settings independently even after updates.
+With settings sync on, the new clone can be shared at once. When other
+devices already share a clone with this id, its settings there can be
+taken over. The database is read before the build, while the progress
+dialog shows, so nothing waits on it after the question.
+
+The clone mode of ui/main.py closes the settings screen first and opens
+it again afterwards, so this only returns.
 
 Logging:
     Module: clone
     Events:
         - clone.create (INFO): Clone created successfully
         - clone.fail (ERROR): Clone creation failed
-        - clone.register_fail (WARNING): Kodi did not enable the new clone
+        - clone.name_fallback (WARNING): The name gave no usable id
+        - clone.duplicate (WARNING): A clone with this id already exists
 """
 
 import os
-import shutil
-import sys
-from typing import NoReturn, Optional
-from xml.etree import ElementTree as et
+from typing import Dict, List, Optional, Tuple
 
 import xbmc
 import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from resources.lib.constants import ADDON_ENABLE_DELAY_MS
-from resources.lib.data.clones import clone_suffix
-from resources.lib.ui.dialogs import show_confirm
-
-# Import shared utilities
-from resources.lib.utils import (
-    get_logger,
-    json_query,
-    lang,
-    restart_addon,
-    sanitize_filename,
+from resources.lib.constants import KODI_HOME_WINDOW_ID, PROP_SYNC_BOX, PROP_SYNC_STATE
+from resources.lib.data.clone_builder import (
+    CloneBuildError,
+    build_clone,
+    register_clone,
 )
-
-# How long Kodi may take to list a new add-on folder after its scan.
-_FIND_TIMEOUT_S = 10
-_FIND_POLL_MS = 250
-
-
-def _replace_in_file(filepath, replacements):
-    """
-    Perform string replacements in a file using explicit UTF-8 encoding.
-    
-    Uses read-then-write instead of fileinput.input(inplace=True) to avoid
-    encoding failures on systems where the locale defaults to ASCII
-    (e.g. SteamOS/Arch with POSIX locale).
-    
-    Args:
-        filepath: Path to the file to modify.
-        replacements: List of (old, new) tuples to apply in order.
-    """
-    with open(filepath, 'r', encoding='utf-8') as f:
-        content = f.read()
-    for old, new in replacements:
-        content = content.replace(old, new)
-    with open(filepath, 'w', encoding='utf-8') as f:
-        f.write(content)
-
+from resources.lib.data.clone_choices import CHOICE_KEYS
+from resources.lib.data.clones import clone_id_for
+from resources.lib.data.settings_sync import CLONE_KEYS, is_clone_id
+from resources.lib.data.shared_db import Device
+from resources.lib.data.shared_settings_view import read_clone_share
+from resources.lib.ui.clone_install import (
+    adopt_shared_clone,
+    release_clone,
+    share_clone,
+)
+from resources.lib.ui.dialogs import show_confirm
+from resources.lib.utils import get_logger, lang, sanitize_filename
 
 __addon__        = xbmcaddon.Addon('script.easytv')
-__addonid__      = __addon__.getAddonInfo('id')
-__setting__      = __addon__.getSetting
 dialog           = xbmcgui.Dialog()
 scriptPath       = __addon__.getAddonInfo('path')
 addon_path       = xbmcvfs.translatePath('special://home/addons')
 log              = get_logger('clone')
 
-
-def errorHandle(exception: Exception, trace: object, new_path: Optional[str] = None) -> NoReturn:
-
-    log.error("Clone creation failed", event="clone.fail", error=str(exception), trace=str(trace))
-
-    dialog.ok('EasyTV', lang(32140) + '\n' + lang(32141))
-    if new_path:
-        shutil.rmtree(new_path, ignore_errors=True)
-    sys.exit()
+Shared = Tuple[List[Device], Dict[str, Tuple[str, int]]]
 
 
-def _is_enabled(addon_id: str) -> Optional[bool]:
-    """Whether Kodi has the add-on enabled; None while it does not know it."""
-    return json_query({
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "Addons.GetAddonDetails",
-        "params": {"addonid": addon_id, "properties": ["enabled"]},
-    }).get('addon', {}).get('enabled')
-
-
-def _register(addon_id: str) -> bool:
+def _offer_share(addon_id: str, name: str, shared: Optional[Shared]) -> List[str]:
     """
-    Make Kodi find and enable a new add-on folder; True when it is enabled.
+    Ask whether to share the new clone and do it; the settings that did not stick.
 
-    Kodi registers a new folder as disabled, also after a restart, and
-    ignores enabling an add-on it has not found yet.
+    Without a read of the database the plain question is asked: joining
+    then waits until the service reaches it.
     """
-    # The second argument waits for the scan to finish.
-    xbmc.executebuiltin('UpdateLocalAddons', True)
-    for _ in range(_FIND_TIMEOUT_S * 1000 // _FIND_POLL_MS):
-        if _is_enabled(addon_id) is not None:
-            break
-        xbmc.sleep(_FIND_POLL_MS)
-    restart_addon(addon_id, ADDON_ENABLE_DELAY_MS)
-    if _is_enabled(addon_id):
-        return True
-    log.warning("Clone not enabled by Kodi", event="clone.register_fail", addon_id=addon_id)
-    return False
+    home = xbmcgui.Window(KODI_HOME_WINDOW_ID)
+    own_box = home.getProperty(PROP_SYNC_BOX)
+    if shared is not None and any(addon_id in device.clones for device in shared[0]
+                                  if device.box_id != own_box):
+        if not show_confirm(name, lang(32922)):
+            return []
+        _, failed = adopt_shared_clone(addon_id, shared[1])
+        share_clone(addon_id)
+        return failed
+    if show_confirm(name, lang(32921)):
+        share_clone(addon_id)
+    return []
 
 
-def Main():
-    first_q = show_confirm('EasyTV', lang(32142) + '\n' + lang(32143) + '\n' + lang(32144))
-    if not first_q:
-        sys.exit()
-    else:
-        keyboard = xbmc.Keyboard(lang(32139))
-        keyboard.doModal()
-        if (keyboard.isConfirmed()):
-            clone_name = keyboard.getText()
-        else:
-            sys.exit()
+def Main() -> None:
+    if not show_confirm('EasyTV', lang(32142) + '\n' + lang(32143) + '\n' + lang(32144)):
+        return
+    keyboard = xbmc.Keyboard(lang(32139))
+    keyboard.doModal()
+    if not keyboard.isConfirmed():
+        return
+    clone_name = keyboard.getText() or 'Clone'
 
-    # if the clone_name is blank then use default name of 'Clone'
-    if not clone_name:
-        clone_name = 'Clone'
-
-    sanitized_suffix = clone_suffix(clone_name)
     # A name with no letter or digit, like "!!!" or "...", gets the fallback.
     if not any(c.isalnum() for c in sanitize_filename(clone_name)):
         log.warning("Clone name sanitized to invalid, using fallback",
                     event="clone.name_fallback", original=clone_name)
 
-    san_name = 'script.easytv.' + sanitized_suffix
+    san_name = clone_id_for(clone_name)
     new_path = os.path.join(addon_path, san_name)
-    
-    # Get parent version to use for clone
     parent_version = __addon__.getAddonInfo('version')
 
-    log.debug("Clone parameters", clone_name=clone_name, san_name=san_name, 
+    log.debug("Clone parameters", clone_name=clone_name, san_name=san_name,
               new_path=new_path, script_path=scriptPath, parent_version=parent_version)
 
-    # Safeguard: prevent overwriting parent addon
-    if san_name == __addonid__:
-        log.error("Invalid clone name would overwrite parent", 
-                 event="clone.invalid_name", san_name=san_name)
-        dialog.ok('EasyTV', lang(32145))  # "Name already in use"
-        __addon__.openSettings()
-        sys.exit()
-
-    #check if folder exists, if it does then abort
     if os.path.isdir(new_path):
-
         log.warning("Clone name already in use", event="clone.duplicate", name=san_name)
+        dialog.ok('EasyTV', lang(32145))
+        return
 
-        dialog.ok('EasyTV',lang(32145))
-        __addon__.openSettings()
-        sys.exit()
+    sync_state = xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(PROP_SYNC_STATE)
+    can_share = sync_state != '' and is_clone_id(san_name)
+    # A fresh connection here would wait out its timeouts behind the progress
+    # dialog; the plain question needs no read.
+    can_read = can_share and sync_state != 'unreachable'
 
-    # Use Kodi's temp folder to build clone before moving to addons
-    # This prevents Kodi from caching incomplete/incorrect files
-    temp_base = xbmcvfs.translatePath('special://temp/')
-    temp_path = os.path.join(temp_base, f'easytv_clone_{san_name}')
-    
-    # Show modal progress dialog during file operations
-    # DialogProgress appears on top of settings/addon menu unlike DialogProgressBG
+    # Modal, so it shows on top of everything else.
     progress = xbmcgui.DialogProgress()
-    progress.create("EasyTV", "Creating clone...")
+    progress.create("EasyTV", lang(32940))
+    shared: Optional[Shared] = None
     try:
-        # Clean up any leftover temp folder
-        if os.path.isdir(temp_path):
-            shutil.rmtree(temp_path, ignore_errors=True)
-
-        progress.update(10, "Copying addon files...")
-        # copy current addon to temp location first
-        IGNORE_PATTERNS = ('.pyc','CVS','.git','tmp','.svn','__pycache__')
-        shutil.copytree(scriptPath, temp_path, ignore=shutil.ignore_patterns(*IGNORE_PATTERNS))
-
-        # Ensure clone starts with default icon (not main addon's custom icon)
-        default_icon = os.path.join(temp_path, 'icon_default.png')
-        if os.path.isfile(default_icon):
-            shutil.copy2(default_icon, os.path.join(temp_path, 'icon.png'))
-
-        progress.update(25, "Configuring clone...")
-        # remove the unneeded files
-        addon_file = os.path.join(temp_path,'addon.xml')
-
-        os.remove(os.path.join(temp_path,'service.py'))
-        os.remove(addon_file)
-        #os.remove(os.path.join(temp_path,'resources','selector.py'))
-        os.remove(os.path.join(temp_path,'resources','settings.xml'))
-        os.remove(os.path.join(temp_path,'resources','clone.py'))
-
-        # replace the settings file and addon file with the truncated one
-        shutil.move( os.path.join(temp_path,'resources','addon_clone.xml') , addon_file )
-        shutil.move( os.path.join(temp_path,'resources','settings_clone.xml') , os.path.join(temp_path,'resources','settings.xml') )
-
-        progress.update(35, "Updating settings...")
-        # Update all script.easytv references in settings.xml to match clone addon id
-        # This includes: section id, RunScript() calls for selector/playlist/exporter
-        # Without this, settings actions would invoke the main addon instead of the clone
-        settings_file = os.path.join(temp_path, 'resources', 'settings.xml')
-        _replace_in_file(settings_file, [('script.easytv', san_name)])
-
-        progress.update(45, "Updating language files...")
-        # Update strings.po header in ALL language folders to match clone addon id
-        # Without this, Kodi 21+ won't load language strings for the clone
-        # This handles future Weblate translations (multiple language folders)
-        language_dir = os.path.join(temp_path, 'resources', 'language')
-        for lang_folder in os.listdir(language_dir):
-            strings_file = os.path.join(language_dir, lang_folder, 'strings.po')
-            if os.path.isfile(strings_file):
-                _replace_in_file(strings_file, [
-                    ('# Addon Name: EasyTV', f'# Addon Name: {clone_name}'),
-                    ('# Addon id: script.easytv', f'# Addon id: {san_name}'),
-                ])
-
-        progress.update(55, "Updating addon metadata...")
-        # edit the addon.xml to set clone id, name, and version
-        tree = et.parse(addon_file)
-        root = tree.getroot()
-        root.set('id', san_name)
-        root.set('name', clone_name)
-        root.set('version', parent_version)  # Clone inherits parent version
-        summary_elem = tree.find('.//summary')
-        if summary_elem is not None:
-            summary_elem.text = clone_name
-        tree.write(addon_file)
-
-        progress.update(65, "Updating scripts...")
-        # replace the id on these files, avoids Access Violation
-        py_files = [
-            os.path.join(temp_path,'resources','selector.py'),
-            os.path.join(temp_path,'resources','playlists.py'),
-            os.path.join(temp_path,'resources','update_clone.py'),
-            os.path.join(temp_path,'resources','episode_exporter.py')
-        ]
-
-        for py in py_files:
-            _replace_in_file(py, [('script.easytv', san_name)])
-
-        progress.update(75, "Updating skins...")
-        # Update skin XML files to use clone's addon ID for language strings
-        # Without this, $ADDON[script.easytv ...] won't resolve in clones
-        skin_files = [
-            os.path.join(temp_path, 'resources', 'skins', 'Default', '1080i', 'script-easytv-main.xml'),
-            os.path.join(temp_path, 'resources', 'skins', 'Default', '1080i', 'script-easytv-BigScreenList.xml'),
-            os.path.join(temp_path, 'resources', 'skins', 'Default', '1080i', 'script-easytv-cardlist.xml'),
-            os.path.join(temp_path, 'resources', 'skins', 'Default', '1080i', 'script-easytv-splitlist.xml'),
-            os.path.join(temp_path, 'resources', 'skins', 'Default', '1080i', 'script-easytv-confirm.xml'),
-            os.path.join(temp_path, 'resources', 'skins', 'Default', '1080i', 'script-easytv-select.xml'),
-            os.path.join(temp_path, 'resources', 'skins', 'Default', '1080i', 'script-easytv-showselector.xml'),
-        ]
-
-        for skin_file in skin_files:
-            if os.path.isfile(skin_file):
-                _replace_in_file(skin_file, [
-                    ('$ADDON[script.easytv ', f'$ADDON[{san_name} '),
-                ])
-
-        progress.update(85, "Installing clone...")
-        # All modifications complete - now move from temp to final location
-        # This ensures Kodi sees a fully-prepared addon with correct strings.po
-        shutil.move(temp_path, new_path)
-
-    except Exception as e:
-        _, _, tb = sys.exc_info()  # Only need traceback
-        # Clean up temp folder on error
-        if os.path.isdir(temp_path):
-            shutil.rmtree(temp_path, ignore_errors=True)
-        progress.close()  # Close dialog before error dialog
-        errorHandle(e, tb, new_path)
-
-    # Notify Kodi to scan for new addons, then enable the clone
-    try:
-        progress.update(90, "Registering with Kodi...")
-        enabled = _register(san_name)
-        progress.update(100, "Complete!")
-    except Exception:
-        log.exception("Clone registration failed", event="clone.register_fail", addon_id=san_name)
-        enabled = False
-    finally:
+        if can_read:
+            progress.update(5, lang(32941))
+            shared = read_clone_share(san_name, CLONE_KEYS + CHOICE_KEYS, progress.iscanceled)
+        # A removed clone with this id may have left the switch on.
+        build_clone(scriptPath, new_path, san_name, clone_name, parent_version,
+                    progress=progress.update, before_swap=lambda: release_clone(san_name))
+        progress.update(90, lang(32942))
+        enabled = register_clone(san_name, parent_version)
+    except CloneBuildError as error:
         progress.close()
+        log.error("Clone creation failed", event="clone.fail", error=str(error))
+        dialog.ok('EasyTV', lang(32140) + '\n' + lang(32141))
+        return
+    progress.close()
 
-    log.info("Clone created successfully", event="clone.create", name=clone_name, 
+    log.info("Clone created successfully", event="clone.create", name=clone_name,
              addon_id=san_name, version=parent_version)
-
     if not enabled:
         dialog.ok('EasyTV', lang(32908))
         return
-
-    # Inform user that restart is needed for labels
-    # Note: RestartApp doesn't work reliably on Windows (quits but doesn't relaunch)
-    # So we just inform the user and let them restart when convenient
-    dialog.ok('EasyTV', lang(32146) + '\n' + lang(32147))
+    failed = _offer_share(san_name, clone_name, shared) if can_share else []
+    # Kodi loads a new add-on's texts only at its next start.
+    lines = [lang(32920)] + ([lang(32923)] if failed else [])
+    dialog.ok('EasyTV', '\n'.join(lines))
 
 
 if __name__ == "__main__":

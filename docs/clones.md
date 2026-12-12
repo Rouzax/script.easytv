@@ -20,16 +20,17 @@ Create multiple EasyTV instances with completely independent settings. Each clon
 ## Creating a Clone
 
 1. Go to **Settings → Advanced → Tools**
-2. Click **Create EasyTV copy...**
+2. Click **Create EasyTV copy...** The settings screen closes while the copy is made, and opens again when it is done.
 3. Enter a name for the clone (e.g., "Kids TV", "Comedies")
 4. A progress dialog shows the creation steps
-5. A prompt offers to restart Kodi (recommended)
+5. With [multi-instance sync](multi-instance-sync.md) on, EasyTV asks whether to share the new clone with your other devices (see [Sharing a Clone's Settings](multi-instance-sync.md#sharing-a-clones-settings)). Without it, there is no question.
+6. A message says the clone is ready to use. You don't need to restart Kodi. Its settings screen shows the names of its settings after the next Kodi start; until then some labels may be missing.
 
 ### What Gets Created
 
 A new addon appears in **Add-ons → Program add-ons**:
 
-- Named "EasyTV - [Your Name]" (e.g., "EasyTV - Kids TV")
+- Named exactly as you typed it. The keyboard starts with "EasyTV - ", which you can keep or delete (e.g., "EasyTV - Kids TV" or "Kids TV")
 - Completely separate settings
 - Uses the same background service data
 - Can be added to your home screen independently
@@ -64,7 +65,7 @@ Each clone can have its own custom icon, making them visually distinct in Kodi m
 1. Open the clone's settings
 2. Go to **EasyTV > Appearance**
 3. Click **Set custom icon**
-4. Choose an image file
+4. Pick one of EasyTV's built-in icons, or choose an image file
 
 This makes it easy to identify different clones at a glance (e.g., a kids icon for a kids-only clone).
 
@@ -107,16 +108,23 @@ When you update EasyTV (install a new version), clones need to be updated too:
 
 1. Launch a clone after updating the main addon
 2. EasyTV detects the version mismatch
-3. A dialog appears: "EasyTV has updated and this clone is now out of date"
-4. Click **Yes** to update
-5. A progress dialog shows the update steps
-6. Restart Kodi when prompted
+3. A dialog says "A new version of EasyTV is available. The clone needs to be updated before it can be used. Update now?"
+4. Click **Update**
+5. A progress dialog shows the update steps, and a message says when it is done
+
+With [multi-instance sync](multi-instance-sync.md) on, you can also update a clone from **Settings → Advanced → Tools → Shared settings...**: an outdated clone shows **Update first**; select it and choose **Update**. Close the clone first if it is open: EasyTV doesn't update a clone while it is running, and says so.
 
 The update process:
 
-- Preserves all clone settings
-- Updates only the code files
+- Preserves all clone settings, the clone's icon, and whether it is shared with your other devices
+- Builds the new version next to the old one first, so a failed update leaves the old clone working
 - Takes just a few seconds
+
+---
+
+## Installing a Clone From Another Device
+
+With [multi-instance sync](multi-instance-sync.md), a clone you made on one device can be installed on your other devices from **Shared settings...**, without making it again by hand and without restarting Kodi. See [Installing a Clone Another Device Shares](multi-instance-sync.md#installing-a-clone-another-device-shares).
 
 ---
 
@@ -126,7 +134,7 @@ The update process:
 2. Find the clone (e.g., "EasyTV - Kids TV")
 3. Click **Uninstall**
 
-This removes only the clone, not the main EasyTV addon.
+This removes only the clone, and only on this device: the main EasyTV addon stays, and so does the clone on your other devices. If your other devices share the clone, **Shared settings...** lists it again as **Not installed**, so you can install it back later.
 
 ---
 

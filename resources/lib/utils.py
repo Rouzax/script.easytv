@@ -50,6 +50,7 @@ from resources.lib.constants import (
     LOG_MAX_VALUE_LENGTH,
     LOG_TIMESTAMP_FORMAT,
     LOG_TIMESTAMP_TRIM,
+    PROP_CLONE_RUNNING_PREFIX,
     PROP_SERVICE_HEARTBEAT,
     PROP_SERVICE_RUNNING,
     VERSION_PRERELEASE_ALPHA,
@@ -59,6 +60,7 @@ from resources.lib.constants import (
 
 # Singleton addon instance
 _addon: Optional[xbmcaddon.Addon] = None
+_main_addon: Optional[xbmcaddon.Addon] = None
 
 
 def get_addon(addon_id: Optional[str] = None) -> xbmcaddon.Addon:
@@ -177,7 +179,16 @@ def lang(string_id: int, addon_id: Optional[str] = None) -> str:
     Returns:
         The localized string.
     """
-    return get_addon(addon_id).getLocalizedString(string_id)
+    addon = get_addon(addon_id)
+    text = addon.getLocalizedString(string_id)
+    if text or addon.getAddonInfo('id') == 'script.easytv':
+        return text
+    # Kodi loads a new clone's texts only at its next start; until then
+    # the main add-on has the same ones.
+    global _main_addon
+    if _main_addon is None:
+        _main_addon = xbmcaddon.Addon('script.easytv')
+    return _main_addon.getLocalizedString(string_id)
 
 
 def is_clone(addon: "xbmcaddon.Addon") -> bool:
@@ -1416,6 +1427,29 @@ def parse_lastplayed_date(date_string: str) -> float:
         return time.mktime(dt.timetuple())
     except (ValueError, TypeError):
         return 0.0
+
+
+@contextmanager
+def clone_running(addon_id: str) -> Generator[None, None, None]:
+    """
+    Mark a clone's script as running, so an update does not swap its files.
+
+    Lives here, not with the install code, because every open of EasyTV
+    enters it and must not load that code.
+    """
+    mark = addon_id != DEFAULT_ADDON_ID
+    if mark:
+        xbmcgui.Window(KODI_HOME_WINDOW_ID).setProperty(PROP_CLONE_RUNNING_PREFIX + addon_id,
+                                                        'true')
+    try:
+        yield
+    finally:
+        if mark:
+            xbmcgui.Window(KODI_HOME_WINDOW_ID).clearProperty(PROP_CLONE_RUNNING_PREFIX + addon_id)
+
+
+def is_clone_running(addon_id: str) -> bool:
+    return bool(xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(PROP_CLONE_RUNNING_PREFIX + addon_id))
 
 
 @contextmanager

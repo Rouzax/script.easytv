@@ -218,6 +218,25 @@ class SharedDatabase:
         self._cache_tables_ready: bool = False
         self._settings_tables_ready: bool = False
     
+    @classmethod
+    def for_advertised(cls, db_name: str, prefix: str) -> Optional["SharedDatabase"]:
+        """
+        A connection to the database the main add-on's service advertises.
+
+        Schema setup is skipped: the service owns the tables. None for a
+        name or prefix the service never advertises; the prefix goes into
+        SQL text, and any add-on on the box can set the property. The name
+        comes from advancedsettings.xml and is only passed to select_db.
+        """
+        if not db_name or prefix not in ("", EASYTV_TABLE_PREFIX):
+            return None
+        db = cls()
+        db._easytv_db_name = db_name
+        db._table_prefix = prefix
+        db._use_separate_db = prefix == ""
+        db._schema_initialized = True
+        return db
+
     def is_available(self) -> bool:
         """
         Check if database is available, respecting backoff period.
@@ -2342,6 +2361,17 @@ class SharedDatabase:
     # Lifecycle
     # =========================================================================
     
+    def end_read(self) -> None:
+        """
+        End the open read transaction, keeping the connection.
+
+        Reads start a fresh one and leave it open. A script that keeps its
+        connection while a dialog waits for the user would hold that read
+        view, and old row versions with it, on the shared server.
+        """
+        if self._conn is not None:
+            self._conn.commit()
+
     def close(self) -> None:
         """Close the database connection."""
         if self._conn is not None:

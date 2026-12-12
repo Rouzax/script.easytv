@@ -208,3 +208,21 @@ def test_equal_state_is_not_written_again(path):
     with patch.object(st, '_write', return_value=True) as write:
         assert st.save_sync_state(path, 'db', state, {})
     write.assert_called_once()
+
+
+def test_state_without_choices_loads(path):
+    with open(path, "w") as fh:
+        json.dump({"version": 1, "databases": {"db": {"epoch": "e", "clones": {
+            "script.easytv.kids": {"epoch": "e", "joined": ["clone"]}}}}}, fh)
+    assert st.load_clone_states(path, 'db')['script.easytv.kids'].choices == {}
+
+
+def test_choices_round_trip_and_bad_ones_are_dropped(path):
+    kids = st.SyncState(epoch='e', joined={'clone'}, choices={'icon_choice': ''})
+    assert st.save_sync_state(path, 'db', st.SyncState(), {'script.easytv.kids': kids})
+    assert st.load_clone_states(path, 'db')['script.easytv.kids'] == kids
+    with open(path, "w") as fh:
+        json.dump({"version": 1, "databases": {"db": {"clones": {"script.easytv.kids": {
+            "choices": {"icon_choice": 5, "playlist_source": "1"}}}}}}, fh)
+    assert st.load_clone_states(path, 'db')['script.easytv.kids'].choices == {
+        'playlist_source': '1'}

@@ -1,4 +1,5 @@
 """Tests for finding the installed clones and their state."""
+import json
 import os
 from unittest.mock import MagicMock, patch
 
@@ -126,3 +127,36 @@ def test_other_addon_with_a_clone_like_id_is_not_a_clone(tmp_path):
     _addon(root, 'script.easytv.testhelper', name='EasyTV test helper', easytv=False)
     assert [c.addon_id for c in clones.installed_clones(root)] == ['script.easytv.kids']
     assert clones.read_clone('script.easytv.testhelper', root) is None
+
+
+class _Main:
+    def __init__(self, value):
+        self.values = {'shared_clones': value}
+
+    def getSetting(self, key):
+        return self.values.get(key, '')
+
+    def setSetting(self, key, value):
+        self.values[key] = value
+
+
+@pytest.mark.parametrize('shared, expected', [
+    (True, ['script.easytv.kids', 'script.easytv.news']),
+    (False, ['script.easytv.news']),
+])
+def test_set_clone_shared_changes_one_id(tmp_path, monkeypatch, shared, expected):
+    for cid in ('script.easytv.kids', 'script.easytv.news'):
+        _addon(str(tmp_path), cid)
+    main = _Main('["script.easytv.news", "script.easytv.gone"]')
+    monkeypatch.setattr(clones, '_addons_dir', lambda: str(tmp_path))
+    monkeypatch.setattr(clones, 'fresh_addon', lambda: main)
+    clones.set_clone_shared('script.easytv.kids', shared)
+    assert json.loads(main.values['shared_clones']) == expected
+
+
+def test_set_clone_shared_keeps_a_listed_clone_without_folder(tmp_path, monkeypatch):
+    main = _Main('["script.easytv.news"]')
+    monkeypatch.setattr(clones, '_addons_dir', lambda: str(tmp_path))
+    monkeypatch.setattr(clones, 'fresh_addon', lambda: main)
+    clones.set_clone_shared('script.easytv.kids', True, listed=['script.easytv.news'])
+    assert main.values['shared_clones'] == '["script.easytv.kids", "script.easytv.news"]'

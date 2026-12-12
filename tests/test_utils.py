@@ -394,3 +394,47 @@ class TestLoggerInvalidUtf8:
         logged = kodi_log.call_args[0][0]
         logged.encode("utf-8")
         assert "location=/media/Pok" in logged
+
+
+class TestLangFallback:
+    """A clone installed without a Kodi restart has no texts of its own yet."""
+
+    @staticmethod
+    def _addons(monkeypatch, texts):
+        from resources.lib import utils
+        made = []
+
+        class Addon:
+            def __init__(self, addon_id=None):
+                self._id = addon_id or 'script.easytv.kids'
+                made.append(self._id)
+
+            def getAddonInfo(self, key):
+                return self._id if key == 'id' else ''
+
+            def getLocalizedString(self, string_id):
+                return texts.get(self._id, {}).get(string_id, '')
+        monkeypatch.setattr(utils, '_addon', None)
+        monkeypatch.setattr(utils, '_main_addon', None)
+        monkeypatch.setattr(utils.xbmcaddon, 'Addon', Addon)
+        return made
+
+    def test_clone_text_falls_back_to_the_main_addon(self, monkeypatch):
+        from resources.lib import utils
+        made = self._addons(monkeypatch, {'script.easytv': {32001: 'Main text'}})
+        assert utils.lang(32001) == 'Main text'
+        assert utils.lang(32001) == 'Main text'
+        # One cached main add-on, not one per text.
+        assert made.count('script.easytv') == 1
+
+    def test_clone_keeps_its_own_text(self, monkeypatch):
+        from resources.lib import utils
+        self._addons(monkeypatch, {'script.easytv.kids': {32001: 'Own text'},
+                                   'script.easytv': {32001: 'Main text'}})
+        assert utils.lang(32001) == 'Own text'
+
+    def test_main_addon_does_not_fall_back(self, monkeypatch):
+        from resources.lib import utils
+        made = self._addons(monkeypatch, {})
+        assert utils.lang(32001, 'script.easytv') == ''
+        assert made == ['script.easytv']

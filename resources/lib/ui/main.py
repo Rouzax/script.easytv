@@ -27,6 +27,7 @@ Logging:
 import os
 import sys
 import time
+from contextlib import ExitStack
 from typing import List
 
 import xbmc
@@ -42,6 +43,7 @@ from resources.lib.constants import (
     PROP_SERVICE_HEARTBEAT,
     PROP_SERVICE_PATH,
     PROP_SERVICE_RUNNING,
+    PROP_UPDATE_COMPLETE_PREFIX,
     PROP_VERSION,
     SERVICE_HEARTBEAT_MAX_AGE_S,
     SERVICE_POLL_SLEEP_MS,
@@ -56,6 +58,7 @@ from resources.lib.playback.random_player import (
 )
 from resources.lib.ui.dialogs import show_confirm, show_playlist_selection
 from resources.lib.utils import (
+    clone_running,
     compare_versions,
     get_bool_setting,
     get_int_setting,
@@ -332,7 +335,17 @@ def _handle_special_modes(mode, addon, log, addon_name='EasyTV'):
     elif mode == 'clone':
         log.debug("Clone creation mode")
         from resources import clone
-        clone.Main()
+        # A settings screen left open would take the Yes of the questions
+        # for Back, and save its own copy over the shared_clones switch.
+        xbmc.executebuiltin('Dialog.Close(all,true)', True)
+        try:
+            clone.Main()
+        finally:
+            if not xbmc.Monitor().abortRequested():
+                addon_id = addon.getAddonInfo('id')
+                xbmc.executebuiltin(
+                    f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
+                )
 
     elif mode == 'exporter':
         log.debug("Exporter mode")
@@ -493,7 +506,7 @@ def _handle_version_mismatch(addon_version, addon_version_str, addon_id, script_
         # Check if we just completed an update - Kodi's addon cache may still report old version
         # Flag contains the target version we updated to, so we can detect if another update
         # happened after the flag was set (service moved past the flagged version)
-        update_flag = f'EasyTV.UpdateComplete.{addon_id}'
+        update_flag = PROP_UPDATE_COMPLETE_PREFIX + addon_id
         update_flag_version = window.getProperty(update_flag)
         if update_flag_version:
             if update_flag_version == service_version_str:
@@ -530,6 +543,8 @@ def _handle_version_mismatch(addon_version, addon_version_str, addon_id, script_
 
 def main() -> None:
     """UI entry point — called from default.py."""
+    # Clears the running mark of a clone however the script ends.
+    running = ExitStack()
     try:
         addon = xbmcaddon.Addon()
         addon_version_str = addon.getAddonInfo('version')
@@ -540,6 +555,8 @@ def main() -> None:
 
         log = get_logger('default')
         log.info("EasyTV addon started", event="ui.start", addon_id=addon_id, version=addon_version_str)
+        # An update from the Shared settings window waits until it is closed.
+        running.enter_context(clone_running(addon_id))
 
         # Handle special modes from command line
         if len(sys.argv) > 1:
@@ -576,6 +593,7 @@ def main() -> None:
             import traceback
             xbmc.log(f"[EasyTV] Unhandled error: {traceback.format_exc()}", xbmc.LOGERROR)
     finally:
+        running.close()
         # Kodi does not free a script's connection when the script ends: each
         # run would leave one behind, holding the locks of its last read.
         from resources.lib.data.storage import reset_storage

@@ -23,13 +23,19 @@ from __future__ import annotations
 import os
 import re
 import xml.etree.ElementTree as ET
-from typing import List, NamedTuple, Optional
+from typing import Collection, List, NamedTuple, Optional
 
 import xbmcaddon
 import xbmcvfs
 
-from resources.lib.data.settings_sync import MAX_ADDON_ID_CHARS, is_clone_id
-from resources.lib.utils import sanitize_filename
+from resources.lib.data.settings_sync import (
+    MAX_ADDON_ID_CHARS,
+    SETTING_SHARED_CLONES,
+    is_clone_id,
+    shared_clone_ids,
+    shared_clones_value,
+)
+from resources.lib.utils import fresh_addon, sanitize_filename
 
 READY = 'ready'
 OTHER_VERSION = 'other_version'
@@ -59,6 +65,26 @@ def clone_suffix(name: str) -> str:
     if not any(c.isalnum() for c in suffix):
         return 'clone'
     return suffix
+
+
+def clone_id_for(name: str) -> str:
+    """The add-on id a clone with this name gets."""
+    return _ID_PREFIX + clone_suffix(name)
+
+
+def shown_name(addon_id: str, name: str) -> str:
+    """
+    The name to show for a clone: ``name`` when it gives this id, else one
+    made from the id.
+
+    A name read from the shared database may belong to another clone; a
+    name cut to MAX_NAME_CHARS gives the start of the id.
+    """
+    suffix = addon_id[len(_ID_PREFIX):]
+    own = clone_suffix(name) if name else ''
+    if own and (own == suffix or (len(name) >= MAX_NAME_CHARS and suffix.startswith(own))):
+        return name
+    return suffix.replace('_', ' ').replace('.', ' ').strip().title() or addon_id
 
 
 def clean_name(text: str, fallback: str) -> str:
@@ -93,6 +119,50 @@ def read_clone(addon_id: str, addons_dir: Optional[str] = None) -> Optional[Clon
     if root.tag != 'addon' or root.get('id') != addon_id or not version:
         return None
     return Clone(addon_id, clean_name(root.get('name') or '', addon_id), version)
+
+
+def runscript_safe(addon_id: str) -> bool:
+    """
+    Whether Kodi's RunScript passes this id on as one argument.
+
+    Kodi does not split RunScript arguments inside an unclosed "(", so
+    every argument after such an id would merge with it.
+    """
+    depth = 0
+    for char in addon_id:
+        if char == '(':
+            depth += 1
+        elif char == ')' and depth:
+            depth -= 1
+    return depth == 0
+
+
+FREE, OURS, TAKEN = 'free', 'ours', 'taken'
+
+
+def folder_state(addon_id: str) -> str:
+    """
+    Whether installing a clone may use its folder in ``addons/``.
+
+    FREE when there is none. OURS for a clone folder an install may
+    replace: a real folder with EasyTV's code whose addon.xml names this id
+    or is missing or unreadable. TAKEN for anything else: a link, another
+    add-on, or a copied folder of another clone.
+    """
+    addons = _addons_dir()
+    folder = os.path.join(addons, addon_id)
+    if not os.path.lexists(folder):
+        return FREE
+    if (os.path.islink(folder) or not os.path.isdir(folder)
+            or os.path.dirname(os.path.realpath(folder)) != os.path.realpath(addons)):
+        return TAKEN
+    if not os.path.isfile(os.path.join(folder, 'resources', 'lib', 'utils.py')):
+        return TAKEN
+    try:
+        named = ET.parse(os.path.join(folder, 'addon.xml')).getroot().get('id')
+    except (OSError, ET.ParseError):
+        return OURS
+    return OURS if named == addon_id else TAKEN
 
 
 def installed_clones(addons_dir: Optional[str] = None) -> List[Clone]:
@@ -138,3 +208,20 @@ def availability(addon_id: str, version: str) -> str:
         # The service checks every few seconds: a surprise here must pause
         # the clone, never stop the check.
         return MISSING
+
+
+def set_clone_shared(addon_id: str, shared: bool, listed: Collection[str] = ()) -> None:
+    """
+    Switch one clone on or off in the main add-on's list of shared clones.
+
+    Clones uninstalled since are dropped: nothing could sync them. One in
+    ``listed`` stays, since an update takes its folder away for a moment.
+    """
+    installed = {clone.addon_id for clone in installed_clones()} | set(listed)
+    ids = set(shared_clone_ids(fresh_addon())) & installed
+    if shared:
+        ids.add(addon_id)
+    else:
+        ids.discard(addon_id)
+    # A fresh object: one made earlier would save back an older copy.
+    fresh_addon().setSetting(SETTING_SHARED_CLONES, shared_clones_value(ids))

@@ -246,14 +246,6 @@ msgctxt "#32145"
 msgid "That name is in use. Please try another."
 msgstr ""
 
-msgctxt "#32146"
-msgid "Cloning successful."
-msgstr ""
-
-msgctxt "#32147"
-msgid "Restart Kodi for settings labels to appear."
-msgstr ""
-
 msgctxt "#32148"
 msgid "An error occurred while updating the clone."
 msgstr ""
@@ -2019,7 +2011,7 @@ msgid "Disabled"
 msgstr ""
 
 msgctxt "#32915"
-msgid "This copy is from another EasyTV version. Open it once and choose Update. Until then it doesn't send or receive settings."
+msgid "This copy is from another EasyTV version. Until it is updated it doesn't send or receive settings."
 msgstr ""
 
 msgctxt "#32916"
@@ -2036,4 +2028,100 @@ msgstr ""
 
 msgctxt "#32919"
 msgid "EasyTV is still starting on this device, so this takes effect within a minute."
+msgstr ""
+
+msgctxt "#32920"
+msgid "Ready to use. Its settings screen shows its labels after the next Kodi start."
+msgstr ""
+
+msgctxt "#32921"
+msgid "Share this copy with your other devices? They can then install it from Shared settings, and its settings stay the same everywhere."
+msgstr ""
+
+msgctxt "#32922"
+msgid "Your other devices already share a copy with this name. Use its settings on this device too?"
+msgstr ""
+
+msgctxt "#32923"
+msgid "Some of its settings could not be stored. Open its settings to check them."
+msgstr ""
+
+msgctxt "#32924"
+msgid "Not installed"
+msgstr ""
+
+msgctxt "#32925"
+msgid "Name in use on this device"
+msgstr ""
+
+msgctxt "#32926"
+msgid "Install"
+msgstr ""
+
+msgctxt "#32927"
+msgid "Update"
+msgstr ""
+
+msgctxt "#32928"
+msgid "Add-on id: %s"
+msgstr ""
+
+msgctxt "#32929"
+msgid "This copy is open. Close it, then choose Update again."
+msgstr ""
+
+msgctxt "#32930"
+msgid "Another device shares this copy. Installing it adds it to this device as an add-on, with the settings below. After that, a change on one device reaches the others."
+msgstr ""
+
+msgctxt "#32931"
+msgid "Installed. You can find it under Add-ons, Program add-ons. Its settings screen shows its labels after the next Kodi start."
+msgstr ""
+
+msgctxt "#32932"
+msgid "Choose a smart playlist for it on this device: in its settings, under Shows."
+msgstr ""
+
+msgctxt "#32933"
+msgid "Its movie playlist is not on this device, so it uses all movies until you choose one in its settings."
+msgstr ""
+
+msgctxt "#32934"
+msgid "The copy could not be installed. Nothing was changed on this device."
+msgstr ""
+
+msgctxt "#32935"
+msgid "Sharing starts within a minute, or once the shared database can be reached again."
+msgstr ""
+
+msgctxt "#32936"
+msgid "Another add-on on this device already uses this copy's add-on id, so it can't be installed here."
+msgstr ""
+
+msgctxt "#32937"
+msgid "Shared value"
+msgstr ""
+
+msgctxt "#32938"
+msgid "Movie smart playlist"
+msgstr ""
+
+msgctxt "#32939"
+msgid "This copy's name has an unclosed bracket, so Kodi can't start it reliably. Make a copy with another name on the device that shares it."
+msgstr ""
+
+msgctxt "#32940"
+msgid "Creating clone..."
+msgstr ""
+
+msgctxt "#32941"
+msgid "Reading shared settings..."
+msgstr ""
+
+msgctxt "#32942"
+msgid "Registering with Kodi..."
+msgstr ""
+
+msgctxt "#32943"
+msgid "Updating clone..."
 msgstr ""

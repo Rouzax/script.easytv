@@ -1076,12 +1076,8 @@ def get_storage() -> StorageBackend:
         advertised_prefix = WINDOW.getProperty(PROP_SHARED_DB_TABLE_PREFIX)
         try:
             from resources.lib.data.shared_db import SharedDatabase
-            db = SharedDatabase()
-            db._easytv_db_name = advertised_db
-            db._table_prefix = advertised_prefix
-            db._use_separate_db = (advertised_prefix == "")
-            db._schema_initialized = True  # Skip schema init (main service owns this)
-            if db.is_available():
+            db = SharedDatabase.for_advertised(advertised_db, advertised_prefix)
+            if db is not None and db.is_available():
                 _storage_instance = SharedDatabaseStorage(db)
                 log.info("Using shared database storage via advertised config",
                          event="storage.init_shared_clone",

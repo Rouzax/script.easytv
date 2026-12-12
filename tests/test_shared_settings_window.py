@@ -8,10 +8,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from resources.lib.data import clones as clones_mod
 from resources.lib.data import settings_sync as ss
 from resources.lib.data import shared_settings_view as view
 from resources.lib.data.clones import Clone
 from resources.lib.data.shared_db import Device
+from resources.lib.ui import clone_install
 from resources.lib.ui import shared_settings_model as model
 from resources.lib.ui import shared_settings_window as win
 
@@ -227,6 +229,31 @@ def test_a_failed_read_does_not_keep_the_local_fallback(monkeypatch):
     reset.assert_not_called()
 
 
+def test_a_window_read_ends_its_transaction(monkeypatch):
+    db = MagicMock()
+    order = []
+    db.get_setting_rows.side_effect = lambda *a: order.append("read") or {}
+    db.get_devices.side_effect = lambda: order.append("read") or []
+    db.end_read.side_effect = lambda: order.append("end")
+    _storage(monkeypatch, db)
+    view.read_rows(KIDS, ss.CLONE_KEYS)
+    view.read_devices()
+    assert order == ["read", "end", "read", "end"]
+
+
+def test_a_failed_read_logs_its_own_error(monkeypatch):
+    # After a broken connection the commit fails too; its empty error
+    # must not replace the cause in the log.
+    db = MagicMock()
+    db.get_devices.side_effect = ConnectionError("server has gone away")
+    db.end_read.side_effect = RuntimeError("(0, '')")
+    _storage(monkeypatch, db)
+    log = MagicMock()
+    monkeypatch.setattr(view, "log", log)
+    assert view.read_devices() is None
+    assert "gone away" in log.warning.call_args.kwargs["error"]
+
+
 def test_read_rows_asks_for_the_addons_settings(monkeypatch):
     db = MagicMock()
     db.get_setting_rows.return_value = {"theme": ("1", 3)}
@@ -265,6 +292,9 @@ class _Kodi:
         monkeypatch.setattr(win, "read_rows", lambda addon_id, _keys: (
             self.shared if addon_id == "script.easytv" else self.clone_shared.get(addon_id, {})))
         monkeypatch.setattr(win, "installed_clones", lambda: list(self.clones))
+        # The shared_clones write happens in data/clones.
+        monkeypatch.setattr(clones_mod, "fresh_addon", win.fresh_addon)
+        monkeypatch.setattr(clones_mod, "installed_clones", lambda: list(self.clones))
         monkeypatch.setattr(win, "availability",
                             lambda addon_id, _version: self.avail.get(addon_id, "ready"))
         monkeypatch.setattr(win, "_main_version", lambda: "1.12.0")
@@ -368,7 +398,7 @@ def test_waits_until_the_service_took_the_switch(kodi):
             kodi.home["EasyTV.Sync.Groups"] = "tracking,look"
     win.xbmc.sleep = sleep
     _choose("look")
-    assert done_after <= kodi.slept < win.JOIN_WAIT_MS
+    assert done_after <= kodi.slept < clone_install.JOIN_WAIT_MS
 
 
 def test_status_line_follows_the_service_while_the_window_is_open(kodi):
@@ -444,7 +474,7 @@ def test_window_says_it_is_busy_while_the_service_takes_the_switch(kodi, monkeyp
 def test_gives_up_waiting_for_a_service_that_does_not_answer(kodi):
     kodi.service_joins = False
     _choose("look")
-    assert win.JOIN_WAIT_MS <= kodi.slept <= win.JOIN_WAIT_MS + 1000
+    assert clone_install.JOIN_WAIT_MS <= kodi.slept <= clone_install.JOIN_WAIT_MS + 1000
 
 
 # --- settings and entry point -------------------------------------------------
@@ -647,7 +677,7 @@ def test_window_waits_for_the_clone_to_join(kodi):
             kodi.home["EasyTV.Sync.Clones"] = KIDS
     win.xbmc.sleep = sleep
     _choose_clone()
-    assert done_after <= kodi.slept < win.JOIN_WAIT_MS
+    assert done_after <= kodi.slept < clone_install.JOIN_WAIT_MS
 
 
 def test_selecting_a_clone_row_opens_the_clone_change(kodi, monkeypatch):
@@ -696,3 +726,132 @@ def test_clone_change_after_the_first_check_says_nothing_extra(kodi):
     kodi.add_clone(KIDS, "Kids")
     _choose_clone()
     assert text(32919) not in kodi.shown[0].message
+
+
+# --- clones other devices share -------------------------------------------------
+
+def _listed(kodi, monkeypatch, in_use=()):
+    added = []
+    monkeypatch.setattr(win.xbmcgui, "ListItem", lambda name: _item(added, name))
+    monkeypatch.setattr(win, "folder_state",
+                        lambda addon_id: "taken" if addon_id in in_use else "free")
+    window = _window(kodi)
+    window.clone_labels = CLONE_LABELS
+    window.onInit()
+    return window, added
+
+
+def test_missing_clones_are_listed_last(kodi, monkeypatch):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.devices = [_device(DEN, "Den", "tracking", clones={KIDS: "Kids", NEWS: "News"})]
+    _, added = _listed(kodi, monkeypatch)
+    last = added[-2:]
+    assert [(i.name, i.props["state"]) for i in last] == [("Kids", "Off"), ("News", "Not installed")]
+    assert last[1].props["others"] == "Also on: Den"
+
+
+def test_no_missing_clones_while_unreachable(kodi, monkeypatch):
+    kodi.devices = None
+    window, _ = _listed(kodi, monkeypatch)
+    assert len(window.getControl(win.LIST).addItems.call_args.args[0]) == len(ss.GROUPS)
+
+
+def test_name_in_use_is_listed_without_install(kodi, monkeypatch):
+    kodi.devices = [_device(DEN, "Den", clones={NEWS: "News"})]
+    window, added = _listed(kodi, monkeypatch, in_use={NEWS})
+    assert added[-1].props["state"] == "Name in use on this device"
+    installs = []
+    monkeypatch.setattr(win, "install_clone", lambda *a: installs.append(a) or True)
+    _select(window, NEWS, "News")
+    assert kodi.shown[-1].action == "" and installs == []
+
+
+def test_missing_clones_are_capped(kodi, monkeypatch):
+    many = {f"script.easytv.c{n:03}": f"C{n:03}" for n in range(model.MAX_MISSING + 3)}
+    kodi.devices = [_device(DEN, "Den", clones=many)]
+    log = MagicMock()
+    monkeypatch.setattr(win, "log", log)
+    window, _ = _listed(kodi, monkeypatch)
+    shown = window.getControl(win.LIST).addItems.call_args.args[0]
+    assert len(shown) == len(ss.GROUPS) + model.MAX_MISSING
+    log.warning.assert_called_once()
+    assert log.warning.call_args.kwargs["left_out"] == 3
+
+
+def _select(window, addon_id, name):
+    selected = window.getControl(win.LIST).getSelectedItem.return_value
+    selected.getProperty.side_effect = lambda k: {"group": addon_id}.get(k, "")
+    selected.getLabel.return_value = name
+    window.onClick(win.LIST)
+
+
+def test_install_uses_the_rows_the_preview_read(kodi, monkeypatch):
+    monkeypatch.setattr(win.ui, "publish_theme", lambda: None)
+    kodi.devices = [_device(DEN, "Den", clones={NEWS: "News"})]
+    kodi.clone_shared[NEWS] = {"theme": ("3", 5)}
+    window, _ = _listed(kodi, monkeypatch)
+    installs = []
+    monkeypatch.setattr(win, "install_clone", lambda *a: installs.append(a) or True)
+    _select(window, NEWS, "News")
+    assert kodi.shown[-1].kind == "install" and kodi.shown[-1].action == "Install"
+    assert installs == [(NEWS, "News", {"theme": ("3", 5)})]
+
+
+def test_cancel_installs_nothing(kodi, monkeypatch):
+    monkeypatch.setattr(win.ui, "publish_theme", lambda: None)
+    kodi.devices = [_device(DEN, "Den", clones={NEWS: "News"})]
+    kodi.confirm = False
+    window, _ = _listed(kodi, monkeypatch)
+    installs = []
+    monkeypatch.setattr(win, "install_clone", lambda *a: installs.append(a) or True)
+    _select(window, NEWS, "News")
+    assert installs == [] and kodi.writes == []
+
+
+def test_focus_stays_on_the_installed_clone(kodi, monkeypatch):
+    monkeypatch.setattr(win.ui, "publish_theme", lambda: None)
+    kodi.devices = [_device(DEN, "Den", clones={NEWS: "News", "script.easytv.art": "Art"})]
+    window, added = _listed(kodi, monkeypatch)
+
+    def install(addon_id, name, rows):
+        kodi.add_clone(addon_id, name)
+        return True
+    monkeypatch.setattr(win, "install_clone", install)
+    _select(window, NEWS, "News")
+    # Groups, then News installed, then Art still to install.
+    window.getControl(win.LIST).selectItem.assert_called_with(len(ss.GROUPS))
+
+
+def test_outdated_clone_offers_the_update_and_keeps_the_switch(kodi, monkeypatch):
+    monkeypatch.setattr(win.ui, "publish_theme", lambda: None)
+    kodi.add_clone(KIDS, "Kids")
+    kodi.avail[KIDS] = "other_version"
+    kodi.settings["shared_clones"] = f'["{KIDS}"]'
+    window, _ = _listed(kodi, monkeypatch)
+    updates = []
+    monkeypatch.setattr(win, "update_installed_clone", lambda *a: updates.append(a) or True)
+    _select(window, KIDS, "Kids")
+    assert kodi.shown[-1].kind == "update" and updates == [(KIDS, "Kids")]
+    assert kodi.writes == []
+
+
+def test_change_window_offers_its_button_when_there_is_an_action(monkeypatch):
+    change = model.Change("Kids", "m", [], ("a", ""), "Install", None, "install")
+    window = win.GroupChangeWindow("x.xml", "")
+    window.change = change
+    labelled = []
+    monkeypatch.setattr(win, "_label_button", lambda _w, control, label: labelled.append(control))
+    window.getControl = lambda _id: MagicMock()
+    window.setFocusId = lambda _id: labelled.append(("focus", _id))
+    window.onInit()
+    assert win.ACTION in labelled and ("focus", win.ACTION) in labelled
+
+
+def test_unusable_id_is_listed_without_install(kodi, monkeypatch):
+    odd = "script.easytv.kids_(tv"
+    kodi.devices = [_device(DEN, "Den", clones={odd: "Kids (TV"})]
+    window, added = _listed(kodi, monkeypatch)
+    installs = []
+    monkeypatch.setattr(win, "install_clone", lambda *a: installs.append(a) or True)
+    _select(window, odd, "Kids (TV")
+    assert kodi.shown[-1].action == "" and installs == []

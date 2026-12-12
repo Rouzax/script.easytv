@@ -25,3 +25,35 @@ def test_connection_is_closed_however_the_script_ends(monkeypatch, outcome, argv
     main.main()
     run.assert_called_once()
     db.close.assert_called_once()
+
+
+@pytest.mark.parametrize("outcome", [None, SystemExit(), RuntimeError("boom")])
+@pytest.mark.parametrize("addon_id, marked", [("script.easytv.kids", True),
+                                              ("script.easytv", False)])
+def test_a_clone_is_marked_running_until_its_script_ends(monkeypatch, outcome, addon_id,
+                                                          marked):
+    # An update from the Shared settings window must not swap a running clone.
+    from resources.lib import utils
+    seen = []
+    addon = MagicMock()
+    addon.getAddonInfo.side_effect = lambda key: addon_id if key == "id" else "1.0.0"
+    monkeypatch.setattr(main.xbmcaddon, "Addon", lambda *a: addon)
+    monkeypatch.setattr(sys, "argv", ["default.py"])
+    monkeypatch.setattr(main, "parse_version", MagicMock())
+    monkeypatch.setattr(main, "_check_service_running", lambda _w: True)
+    monkeypatch.setattr(main, "_handle_version_mismatch", lambda *_a: True)
+    home = {}
+    window = MagicMock()
+    window.getProperty.side_effect = lambda k: home.get(k, "")
+    window.setProperty.side_effect = home.__setitem__
+    window.clearProperty.side_effect = lambda k: home.pop(k, None)
+    monkeypatch.setattr(utils.xbmcgui, "Window", lambda *_a: window)
+
+    def run(*_a):
+        seen.append(utils.is_clone_running(addon_id))
+        if outcome:
+            raise outcome
+    monkeypatch.setattr(main, "main_entry", run)
+    main.main()
+    assert seen == [marked]
+    assert not utils.is_clone_running(addon_id)

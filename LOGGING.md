@@ -137,7 +137,7 @@ Events follow the pattern: `domain.action`
 | `playback` | Video playback      | `playback.start`, `playback.fallback`                |
 | `playlist` | Playlist operations | `playlist.create`, `playlist.start`, `playlist.fail` |
 | `next`     | Next episode logic  | `next.pick`, `next.fallback`                         |
-| `clone`    | Clone operations    | `clone.create`, `clone.fail`, `clone.register_fail`  |
+| `clone`    | Clone operations    | `clone.create`, `clone.fail`, `clone.update`, `clone.update_fail`, `clone.build_fail`, `clone.register_fail`, `clone.icon_fail`, `clone.adopt`, `clone.install`, `clone.install_fail` |
 | `export`   | Episode export      | `export.start`, `export.complete`, `export.fail`     |
 | `ui`       | User interface      | `ui.open`, `ui.select`, `ui.surprise`, `ui.fallback` |
 | `selector` | Show selector, guided-question genre preset picker | `selector.save`, `selector.crash`, `selector.genres_open`, `selector.genres_save` |
@@ -518,8 +518,10 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 | Event | Level | Description |
 |-------|-------|-------------|
 | `settings_sync.switch` | INFO | The user turned a setting group or a clone on or off in the Shared settings window (logger `'ui'`). Fields: `group` or `addon_id`, `on` |
+| `settings_sync.missing_capped` | WARNING | Other devices share more clones not installed here than the Shared settings window lists (logger `'ui'`). Fields: `listed`, `left_out` |
 | `settings_sync.switch_slow` | WARNING | The service had not joined or left the group or clone after 10 s (logger `'ui'`); it does so at its next check. Fields: `group` (a group or clone id), `waited_ms` |
 | `settings_sync.view_error` | WARNING | The Shared settings window could not read the shared database (logger `'shareddb'`). Fields: `read`, `error` |
+| `settings_sync.end_read_fail` | DEBUG | After a Shared settings window read, its transaction could not be ended, usually because the connection had already broken (logger `'shareddb'`). Field: `error` (exception type) |
 | `settings_sync.start` | INFO | Startup reconcile finished before the first library scan. Fields: `applied` (settings changed), `rev` |
 | `settings_sync.start_failed` | WARNING | The shared settings could not be read at start; local values are used, and random-order picks from startup refreshes and library scans are not written to the shared database until the first successful check. Field: `error` |
 | `settings_sync.create_error` | ERROR | Settings sync could not be set up (logger `'daemon'`); the service runs without it. Stack trace included |

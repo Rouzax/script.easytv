@@ -29,7 +29,6 @@ Logging:
 from __future__ import annotations
 
 import ast
-import os
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
@@ -37,6 +36,7 @@ import xbmcaddon
 import xbmcgui
 
 from resources.lib.constants import KODI_HOME_WINDOW_ID
+from resources.lib.data.clone_choices import playlist_display
 from resources.lib.data.queries import build_show_details_query, get_all_shows_query
 from resources.lib.data.settings_sync import (
     GENRE_LIST_KEYS,
@@ -477,28 +477,14 @@ def init_display_settings(addon: Optional[xbmcaddon.Addon] = None,
     show("selection_display", display_text)
     
     # Playlist file display
-    playlist_path = setting('user_playlist_path')
-    if playlist_path and playlist_path != 'none' and playlist_path != 'empty':
-        filename = os.path.basename(playlist_path)
-        if filename.endswith('.xsp'):
-            filename = filename[:-4]
-        display_text = filename
-    else:
-        display_text = lang(32570)
+    display_text = playlist_display(setting('user_playlist_path')) or lang(32570)
     show("playlist_file_display", display_text)
     # Mirror to Advanced settings section
     if not clone:
         show("smartplaylist_filter_display", display_text)
     
     # Movie playlist file display
-    movie_playlist_path = setting('movie_user_playlist_path')
-    if movie_playlist_path and movie_playlist_path != 'none' and movie_playlist_path != 'empty':
-        filename = os.path.basename(movie_playlist_path)
-        if filename.endswith('.xsp'):
-            filename = filename[:-4]
-        display_text = filename
-    else:
-        display_text = lang(32603)  # "All movies"
+    display_text = playlist_display(setting('movie_user_playlist_path')) or lang(32603)
     show("movie_playlist_file_display", display_text)
 
     # Genre preset displays

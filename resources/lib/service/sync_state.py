@@ -72,6 +72,9 @@ class SyncState:
     # The add-on's settings were lost; until its join is done the shared
     # values win, whatever the device list says.
     lost: bool = False
+    # A clone's playlist and icon choices: the value last sent per key, or
+    # '' when there was nothing to send (see clone_choices).
+    choices: Dict[str, str] = field(default_factory=dict)
 
 
 def _read(path: str) -> Dict[str, Any]:
@@ -124,6 +127,9 @@ def _from_dict(raw: Any) -> SyncState:
         value = raw.get(name)
         if isinstance(value, dict):
             setattr(state, name, {k: v for k, v in value.items() if _is_int(v)})
+    choices = raw.get('choices')
+    if isinstance(choices, dict):
+        state.choices = {k: v for k, v in choices.items() if isinstance(v, str)}
     for name in ('unreconciled', 'marked', 'lost'):
         if isinstance(raw.get(name), bool):
             setattr(state, name, raw[name])

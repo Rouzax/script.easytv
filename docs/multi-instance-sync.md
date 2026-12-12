@@ -195,12 +195,14 @@ If you made the same clone on several devices, for example a "Kids" clone, its s
 **What you need:**
 
 - The clone on each device, made with the same name. EasyTV names a clone's add-on after the name you give it, and that add-on name is how the devices recognise it as the same clone.
-- On each device, the clone on the same EasyTV version as the main add-on there. After you update EasyTV, open each clone once and choose **Update**.
+- On each device, the clone on the same EasyTV version as the main add-on there. After you update EasyTV, update each clone: open it once and choose **Update**, or choose **Update** for it in **Shared settings...**.
 
 **Turning it on:** open **Shared settings...**. Your clones are listed below the groups, each with the other devices that share it. Select one to see what turning it on changes, the same as for a group, and choose **Turn on**. Do this on every device that should match. In the first minute after Kodi starts, the clone joins at EasyTV's first check of the shared settings, within about a minute, instead of at once.
 
 - **Other devices already share the clone:** this clone takes their values, and a notification names the clone and how many settings changed.
 - **No other device shares it:** this clone's settings become the shared ones for every device that has a clone with the same name.
+
+**Sharing a new clone:** when you create a clone with multi-instance sync on, EasyTV asks whether to share it. If your other devices already share a clone with the same name, it asks instead whether to use that clone's settings on this device too: **Yes** takes their settings, and their smart playlist and built-in icon where this device has none chosen, then turns sharing on; **No** leaves the new clone unshared with its own settings. You can turn sharing on or off later in **Shared settings...**.
 
 A clone has a single switch for all its settings; there are no groups. These clone settings are not shared:
 
@@ -214,9 +216,35 @@ A clone has a single switch for all its settings; there are no groups. These clo
 
 **When a clone change arrives:** a change you save in a clone's settings is sent within a few seconds of closing its settings screen. The other devices pick it up within about a minute, with the same waits for playback and open settings screens as for the main add-on.
 
-**When a clone can't take part:** the window shows **Update first** for a clone on another EasyTV version than the main add-on, and **Disabled** for a clone disabled in Kodi. Until you update or enable it, that clone doesn't send or receive settings. Changes you made to it meanwhile are sent once it can take part again.
+**When a clone can't take part:** the window shows **Update first** for a clone on another EasyTV version than the main add-on, and **Disabled** for a clone disabled in Kodi. Until you update or enable it, that clone doesn't send or receive settings. Changes you made to it meanwhile are sent once it can take part again. Select a clone marked **Update first** and choose **Update** to update it from the window; whether it is shared stays as it was. If the clone is open, EasyTV asks you to close it first.
 
-**Turning a clone off or removing it** changes nothing on the other devices: they keep the clone's settings and go on sharing them with each other. If you remove a clone and make it again with the same name while its switch is still on, the new clone takes the shared settings. To give the new clone its own settings instead, turn the clone off in **Shared settings...** before you remove it: a removed clone is no longer listed there.
+**Turning a clone off or removing it** changes nothing on the other devices: they keep the clone's settings and go on sharing them with each other. A clone you removed is listed again as **Not installed** while other devices share it. If you remove a clone and make it again with the same name, the new clone starts unshared and is shared again only when you answer **Yes** to the question that follows.
+
+### Installing a Clone Another Device Shares
+
+**Shared settings...** also lists the clones your other devices share that this device doesn't have, as **Not installed**, after your own clones and in name order. Select one to see the settings it comes with and its add-on id, then choose **Install**. You don't need to restart Kodi.
+
+**What happens:** EasyTV builds the clone from the EasyTV installed on this device, adds it to Kodi as a program add-on, gives it the shared settings, and turns sharing on for it. From then on, a change on one device reaches the others, as for any shared clone. A message says when it is done and what is still left for you to do.
+
+**What comes along:**
+
+- Every setting a shared clone shares (see the table above).
+- Its smart playlist, for shows and for movies, but only when that playlist file is in this device's `playlists/video` folder under the same name. Otherwise the clone has no playlist here, and the last message says to choose one in the clone's settings. A clone without its movie playlist uses all movies until you choose one.
+- Its icon, when it is one of EasyTV's built-in icons.
+
+**What does not come along:** a custom icon image (the clone gets the default icon), a playlist file this device doesn't have, and the clone's entry in your skin's home menu, which you add yourself (see [Menu Icons](menu-icons.md)).
+
+**What still needs a Kodi restart:** only the clone's settings screen. Until the next Kodi start it may show some setting names as blank, because Kodi loads a new add-on's texts at startup. The clone itself works straight away.
+
+**Right after Kodi starts, or while the database is down:** the clone is installed with the settings shown, and sharing starts within a minute, or once the database can be reached again. The message says so.
+
+**When there is no Install button:**
+
+- **Name in use on this device:** a folder with this clone's add-on id already holds something else on this device, such as another add-on or a folder copied by hand. EasyTV never replaces it. Remove that add-on or folder first if you don't need it.
+- **The name has an unclosed bracket**, such as "Kids (TV": Kodi can't reliably start an add-on with such an id. Make a copy with another name on the device that shares it.
+- **EasyTV can't reach the shared database** when you select the clone: nothing can be installed until it can. While the database can't be reached at all, clones that aren't installed are not listed.
+
+If an install fails, nothing changes on this device, and you can try again.
 
 ### Telling Your Devices Apart
 
