@@ -20,7 +20,13 @@ from a single counter. This component, owned by the background service:
 - sends the user's own edits, merging show lists with the shared value so a
   show another box added meanwhile is kept;
 - records EasyTV's own rewrites (``settings_sync.local_write``) as this
-  box's own, never as user edits.
+  box's own, never as user edits;
+- does the same for every clone this device shares (``shared_clones``),
+  each with its own state, after the main add-on. Clones have no service,
+  so their edits are noticed by the modification time of their settings
+  file (``check_clone_edits``). A clone that is outdated, disabled or
+  missing is paused with its state kept: a clone update passes through all
+  three for a few seconds.
 
 A received value is applied only while no add-on settings dialog or add-on
 information screen is open, and while no video plays (see
@@ -53,6 +59,12 @@ Logging:
         - settings_sync.box_conflict (WARNING): Box id used by another box
         - settings_sync.check_error (WARNING): Background check failed
         - settings_sync.check_recovered (INFO): Background check works again
+        - settings_sync.clone_paused (INFO): A shared clone cannot be synced now
+          (``reason``: other_version, disabled, missing); state kept
+        - settings_sync.clone_error (WARNING): One clone's sync failed; the
+          others go on (logged once until it works again)
+        - settings_sync.settings_lost (WARNING): An add-on lost its settings,
+          joining again with the shared values
     See LOGGING.md for full guidelines.
 """
 from __future__ import annotations
@@ -61,13 +73,21 @@ import threading
 import time
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
-from resources.lib.data.settings_sync import GROUPS, TRACKING, active_groups
+from resources.lib.data.clones import MISSING, READY, clean_name
+from resources.lib.data.settings_sync import (
+    CLONE_KEYS,
+    GROUPS,
+    TRACKING,
+    active_groups,
+    shared_clone_ids,
+)
 from resources.lib.service.settings_target import SettingsTarget
 from resources.lib.service.sync_state import (
     SyncState,
     box_id,
     fingerprints_conflict,
     host_fingerprint,
+    load_clone_states,
     load_sync_state,
     regenerate_box_id,
     save_sync_state,
@@ -83,6 +103,9 @@ if TYPE_CHECKING:
 log = get_logger('settings')
 
 ADDON_ID = 'script.easytv'
+# A clone shares all its group settings under one switch.
+CLONE_GROUP = 'clone'
+_CLONE_GROUPS: Dict[str, Tuple[str, ...]] = {CLONE_GROUP: CLONE_KEYS}
 
 # Other devices list the boxes seen lately, so one that runs for weeks without
 # a restart has to say it is still there.
@@ -106,6 +129,10 @@ class SharedSettings:
         addon_factory: Callable[[], xbmcaddon.Addon],
         window: xbmcgui.Window,
         notify: Callable[[str, int], None],
+        clone_factory: Callable[[str], xbmcaddon.Addon],
+        availability: Callable[[str], str],
+        settings_mtime: Callable[[str], int],
+        heartbeat: Callable[[], None],
     ) -> None:
         self._db = db
         self._path = state_path
@@ -114,6 +141,10 @@ class SharedSettings:
         self._settings_ui_open = settings_ui_open
         self._addon_factory = addon_factory
         self._notify = notify
+        self._clone_factory = clone_factory
+        self._availability = availability
+        self._settings_mtime = settings_mtime
+        self._heartbeat = heartbeat
         # Known once the database answered; until then nothing is saved.
         self._main = SettingsTarget(
             ADDON_ID, GROUPS, db, addon_factory, window, self._busy,
@@ -131,6 +162,20 @@ class SharedSettings:
         self._last_seen = 0.0
         # The groups last written to the device list; None writes them again.
         self._listed_groups: Optional[Set[str]] = None
+        self._clones: Dict[str, SettingsTarget] = (
+            self._clone_targets(load_clone_states(state_path, db_name)) if db_name else {})
+        # Per clone: settings.xml time last handled, name, why it is paused,
+        # whether it failed, and the keys changed here nobody was told of.
+        self._clone_mtimes: Dict[str, int] = {}
+        self._clone_names: Dict[str, str] = {}
+        self._clone_paused: Dict[str, str] = {}
+        self._clone_failing: Set[str] = set()
+        self._clone_applied: Dict[str, Set[str]] = {}
+        # Clones synced in the last run (shared and ready).
+        self._active_clones: Set[str] = set()
+        # The clone ids last handled, and last written to the device list.
+        self._handled_clones: Optional[List[str]] = None
+        self._listed_clones: Optional[Dict[str, str]] = None
         # The service calls in from its loop and from Kodi's settings
         # callback; the hook can run inside either.
         self._lock = threading.RLock()
@@ -163,7 +208,8 @@ class SharedSettings:
     def status(self) -> Tuple[str, int]:
         """Whether sync works, and how many received values wait to be applied."""
         with self._lock:
-            waiting = len(self._main.state.deferred)
+            waiting = len(self._main.state.deferred) + sum(
+                len(self._clones[cid].state.deferred) for cid in self._active_clones)
             if not self._reachable:
                 return STATUS_UNREACHABLE, waiting
             return (STATUS_WAITING if waiting else STATUS_OK), waiting
@@ -172,6 +218,21 @@ class SharedSettings:
         """This box's id and the groups it has joined, in table order."""
         with self._lock:
             return self._box_id, [g for g in GROUPS if g in self._main.state.joined]
+
+    def sharing_clones(self) -> List[str]:
+        """The clones this box has joined."""
+        with self._lock:
+            return sorted(cid for cid, target in self._clones.items() if target.state.joined)
+
+    def take_applied_clones(self) -> Dict[str, List[str]]:
+        """
+        Clone id to the keys changed there since this was last asked. A
+        clone whose join completed is in it even without changed keys.
+        """
+        with self._lock:
+            applied = {cid: sorted(keys) for cid, keys in self._clone_applied.items()}
+            self._clone_applied.clear()
+            return applied
 
     def start(self) -> bool:
         """
@@ -205,6 +266,8 @@ class SharedSettings:
                 return
             try:
                 self._db.set_box_groups(self._box_id, [])
+                self._db.set_box_clones(self._box_id, {})
+                self._listed_clones = None
             except Exception as e:
                 log.debug("Device list not updated", event="settings_sync.stop_error",
                           error=str(e))
@@ -245,7 +308,9 @@ class SharedSettings:
         with self._lock:
             if TRACKING not in self._main.state.joined:
                 return []
-            active = active_groups(self._addon_factory())
+            addon = self._addon_factory()
+            active = active_groups(addon)
+            self._main.new_look()
             changed, failed = self._main.send_edits(active)
             if failed:
                 self._reachable = False
@@ -253,12 +318,55 @@ class SharedSettings:
                 self._save()
             if self._listed_groups != set(active):
                 try:
-                    self._run()
+                    self._run(new_look=False)
                 except Exception as e:
                     self._reachable = False
                     log.warning("Setting groups not updated yet, trying again later",
                                 event="settings_sync.check_error", error=str(e))
+            # Only when the switch changed: a paused clone must not cost a
+            # run on every save of the main add-on's settings.
+            clone_ids = shared_clone_ids(addon)
+            if clone_ids != self._handled_clones:
+                self._sync_clones(clone_ids)
             return self._main.take_applied()
+
+    def check_clones(self) -> None:
+        """Background check of every shared clone, after the main add-on. Never raises."""
+        with self._lock:
+            if self._reconciled:
+                self._sync_clones(shared_clone_ids(self._addon_factory()))
+
+    def check_clone_edits(self) -> bool:
+        """
+        Send the edits of clones whose settings file changed since it was
+        last handled. True when something was sent or applied. Never raises.
+        """
+        with self._lock:
+            if not self._reconciled:
+                return False
+            changed = False
+            for cid in sorted(self._active_clones):
+                mtime = self._settings_mtime(cid)
+                if mtime == self._clone_mtimes.get(cid):
+                    continue
+                # Kodi writes the file when the screen closes; until then
+                # the values read here may not be the user's last word.
+                if self._settings_ui_open():
+                    break
+                if self._availability(cid) != READY:
+                    continue
+                target = self._clones[cid]
+                try:
+                    target.new_look()
+                    sent, failed = target.send_edits([CLONE_GROUP])
+                    if failed:
+                        self._reachable = False
+                    changed = self._clone_done(cid, target) or sent or changed
+                    self._clone_works(cid)
+                except Exception as e:
+                    self._clone_failed(cid, target, e)
+            self._save()
+            return changed
 
     def local_write(self, setting_id: str, value: str, id_moves: Dict[str, str]) -> None:
         """
@@ -276,6 +384,123 @@ class SharedSettings:
 
     # -- one run ---------------------------------------------------------
 
+    # -- clones ------------------------------------------------------------
+
+    def _clone_targets(self, states: Dict[str, SyncState]) -> Dict[str, SettingsTarget]:
+        return {cid: self._clone_target(cid, state) for cid, state in states.items()}
+
+    def _clone_target(self, cid: str, state: Optional[SyncState] = None) -> SettingsTarget:
+        return SettingsTarget(
+            cid, _CLONE_GROUPS, self._db, lambda: self._clone_factory(cid), None,
+            self._busy, lambda _group: self._clone_shared_elsewhere(cid),
+            state or SyncState())
+
+    def _clone_shared_elsewhere(self, cid: str) -> bool:
+        return any(cid in device.clones for device in self._db.get_devices()
+                   if device.box_id != self._box_id)
+
+    def _clone_done(self, cid: str, target: SettingsTarget) -> bool:
+        """After a run or a send: remember the file time and what changed."""
+        # A held look sent nothing; its edits must still be noticed later.
+        if not target.held:
+            self._clone_mtimes[cid] = self._settings_mtime(cid)
+        applied = target.take_applied()
+        if applied or target.take_joined():
+            self._clone_applied.setdefault(cid, set()).update(applied)
+        for _group, count in target.take_announcements():
+            self._notify(cid, count)
+        return bool(applied)
+
+    def _clone_works(self, cid: str) -> None:
+        if cid in self._clone_failing:
+            self._clone_failing.discard(cid)
+            log.info("Settings sync check works again", event="settings_sync.check_recovered",
+                     addon_id=cid)
+
+    def _clone_failed(self, cid: str, target: SettingsTarget, error: Exception) -> None:
+        # What was applied before the failure is still news to the service.
+        applied = target.take_applied()
+        if applied:
+            self._clone_applied.setdefault(cid, set()).update(applied)
+        if cid not in self._clone_failing:
+            self._clone_failing.add(cid)
+            log.warning("Settings sync failed for a clone", event="settings_sync.clone_error",
+                        addon_id=cid, error=str(error))
+
+    def _sync_clones(self, clone_ids: List[str]) -> None:
+        """Sync the shared clones and leave the others. Never raises."""
+        self._handled_clones = clone_ids
+        if not clone_ids and not self._listed_clones and not self.sharing_clones():
+            self._active_clones = set()
+            return
+        try:
+            self._connect()
+            rev, epoch = self._db.get_settings_meta()
+        except Exception as e:
+            self._reachable = False
+            log.debug("Clones not synced, database unavailable",
+                      event="settings_sync.check_error", error=str(e))
+            return
+        for cid, target in self._clones.items():
+            if cid not in clone_ids and target.state.joined:
+                target.leave([])
+        listed: Dict[str, str] = {}
+        complete = True
+        for cid in clone_ids:
+            target = self._clones.get(cid) or self._clones.setdefault(
+                cid, self._clone_target(cid))
+            reason = self._availability(cid)
+            if reason != READY:
+                self._active_clones.discard(cid)
+                if self._clone_paused.get(cid) != reason:
+                    self._clone_paused[cid] = reason
+                    log.info("Shared clone paused", event="settings_sync.clone_paused",
+                             addon_id=cid, reason=reason)
+                # A clone that is gone is off this device's list for good.
+                if reason != MISSING:
+                    listed[cid] = self._clone_names.get(cid, cid)
+                continue
+            self._clone_paused.pop(cid, None)
+            # A clone that joins first writes every setting on its own.
+            self._heartbeat()
+            target.box_id = self._box_id
+            target.new_look()
+            try:
+                self._clone_names[cid] = clean_name(
+                    self._clone_factory(cid).getAddonInfo('name'), cid)
+                known = self._clone_mtimes.get(cid)
+                if known is not None and target.state.joined and not self._settings_ui_open() \
+                        and self._settings_mtime(cid) != known:
+                    # The user's own save: sent as made, so a check that
+                    # comes before the watch does not queue it conditionally.
+                    target.send_edits([CLONE_GROUP])
+                target.sync([CLONE_GROUP], rev, epoch, queue_unsent=known is None)
+                self._clone_done(cid, target)
+                self._clone_works(cid)
+                self._active_clones.add(cid)
+            except Exception as e:
+                self._clone_failed(cid, target, e)
+                if cid in (self._listed_clones or {}):
+                    listed[cid] = self._clone_names.get(cid, cid)
+                if not self._db.is_available():
+                    self._reachable = False
+                    complete = False
+                    break
+                continue
+            if target.state.joined:
+                listed[cid] = self._clone_names[cid]
+        self._active_clones &= set(clone_ids)
+        if complete and listed != self._listed_clones:
+            try:
+                self._db.set_box_clones(self._box_id, listed)
+                self._listed_clones = listed
+            except Exception as e:
+                log.debug("Clone list not updated", event="settings_sync.check_error",
+                          error=str(e))
+        self._save()
+
+    # -- one run ---------------------------------------------------------
+
     def _connect(self) -> None:
         """Check the database answers; learn its name the first time."""
         # is_available() respects the shared backoff, so a database that is
@@ -289,6 +514,7 @@ class SharedSettings:
             unreconciled = self._main.state.unreconciled
             self._main.state = load_sync_state(self._path, self._db_name)
             self._main.state.unreconciled = unreconciled
+            self._clones = self._clone_targets(load_clone_states(self._path, self._db_name))
 
     def _check_identity(self) -> None:
         """
@@ -318,8 +544,13 @@ class SharedSettings:
         self._identity_checked = has_mac
         self._last_seen = time.monotonic()
 
-    def _run(self) -> None:
-        """Receive, send, and join or leave groups; what changed here is kept by the target."""
+    def _run(self, new_look: bool = True) -> None:
+        """
+        Receive, send, and join or leave groups; what changed here is kept by
+        the target. ``new_look`` is False inside a save that already looked.
+        """
+        if new_look:
+            self._main.new_look()
         self._connect()
         if not self._identity_checked or time.monotonic() - self._last_seen > _SEEN_INTERVAL_S:
             self._check_identity()
@@ -328,6 +559,7 @@ class SharedSettings:
             # The device list was cleared too.
             self._check_identity()
             self._listed_groups = None
+            self._listed_clones = None
         active = active_groups(self._addon_factory())
         self._main.sync(active, rev, epoch)
         for group, count in self._main.take_announcements():
@@ -357,4 +589,5 @@ class SharedSettings:
 
     def _save(self) -> None:
         if self._db_name:
-            save_sync_state(self._path, self._db_name, self._main.state)
+            save_sync_state(self._path, self._db_name, self._main.state,
+                            {cid: target.state for cid, target in self._clones.items()})

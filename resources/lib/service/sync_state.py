@@ -34,10 +34,11 @@ import os
 import re
 import uuid
 from dataclasses import asdict, dataclass, field
-from typing import Any, Dict, Optional, Set, Tuple
+from typing import Any, Dict, Mapping, Optional, Set, Tuple
 
 import xbmc
 
+from resources.lib.data.settings_sync import is_clone_id
 from resources.lib.utils import get_logger
 
 log = get_logger('settings')
@@ -66,6 +67,11 @@ class SyncState:
     # True while this box started without reaching the database and has
     # not received since; random-order picks are not written meanwhile.
     unreconciled: bool = False
+    # True once the add-on's sync_joined marker was written and read back.
+    marked: bool = False
+    # The add-on's settings were lost; until its join is done the shared
+    # values win, whatever the device list says.
+    lost: bool = False
 
 
 def _read(path: str) -> Dict[str, Any]:
@@ -118,13 +124,19 @@ def _from_dict(raw: Any) -> SyncState:
         value = raw.get(name)
         if isinstance(value, dict):
             setattr(state, name, {k: v for k, v in value.items() if _is_int(v)})
-    if isinstance(raw.get('unreconciled'), bool):
-        state.unreconciled = raw['unreconciled']
+    for name in ('unreconciled', 'marked', 'lost'):
+        if isinstance(raw.get(name), bool):
+            setattr(state, name, raw[name])
     return state
 
 
-def load_sync_state(path: str, db_name: str) -> SyncState:
-    """This box's state for ``db_name``; a fresh SyncState when absent or unreadable."""
+def _entry(state: SyncState) -> Dict[str, Any]:
+    entry = asdict(state)
+    entry['joined'] = sorted(state.joined)
+    return entry
+
+
+def _database_entry(path: str, db_name: str) -> Any:
     try:
         data = _read(path)
         databases = data.get('databases', {})
@@ -133,12 +145,35 @@ def load_sync_state(path: str, db_name: str) -> SyncState:
     except (OSError, ValueError) as e:
         log.warning("Sync state unreadable, joining again", event="sync_state.load_error",
                     error=str(e))
-        return SyncState()
-    return _from_dict(databases.get(db_name))
+        return None
+    return databases.get(db_name)
 
 
-def save_sync_state(path: str, db_name: str, state: SyncState) -> bool:
-    """Store the state for ``db_name``, keeping other databases'. Never raises."""
+def load_sync_state(path: str, db_name: str) -> SyncState:
+    """This box's state for ``db_name``; a fresh SyncState when absent or unreadable."""
+    return _from_dict(_database_entry(path, db_name))
+
+
+def load_clone_states(path: str, db_name: str) -> Dict[str, SyncState]:
+    """
+    The clones' states for ``db_name``, by clone id.
+
+    An unreadable entry loads as a fresh state; an invalid id is dropped.
+    """
+    entry = _database_entry(path, db_name)
+    clones = entry.get('clones') if isinstance(entry, dict) else None
+    if not isinstance(clones, dict):
+        return {}
+    return {addon_id: _from_dict(raw) for addon_id, raw in clones.items()
+            if is_clone_id(addon_id)}
+
+
+def save_sync_state(path: str, db_name: str, state: SyncState,
+                    clones: Mapping[str, SyncState]) -> bool:
+    """
+    Store the main add-on's and the clones' states for ``db_name``, keeping
+    other databases'. An unchanged entry is not written again. Never raises.
+    """
     try:
         data = _read(path)
     except (OSError, ValueError):
@@ -146,8 +181,11 @@ def save_sync_state(path: str, db_name: str, state: SyncState) -> bool:
     databases = data.get('databases')
     if not isinstance(databases, dict):
         databases = {}
-    entry = asdict(state)
-    entry['joined'] = sorted(state.joined)
+    entry = _entry(state)
+    entry['clones'] = {addon_id: _entry(clone) for addon_id, clone in sorted(clones.items())}
+    if databases.get(db_name) == entry and data.get('version') == STATE_VERSION:
+        # The service saves after every check; most change nothing.
+        return True
     databases[db_name] = entry
     data['databases'] = databases
     data['version'] = STATE_VERSION

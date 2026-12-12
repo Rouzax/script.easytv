@@ -1058,3 +1058,24 @@ class TestFreshAddonForSettingWrites:
                 patch.object(type(d), 'refresh_show_episodes'):
             d._process_library_update()
         assert mock_validate.call_args.args[1] is fresh
+
+
+def test_real_shared_settings_can_be_created(tmp_path):
+    """The real factory passes every hook SharedSettings needs."""
+    from resources.lib.data.storage import SharedDatabaseStorage
+    from resources.lib.service import daemon as dmod
+    from resources.lib.service.shared_settings import SharedSettings
+
+    d = _make_daemon()
+    d._addon.getAddonInfo.side_effect = lambda k: {
+        'profile': str(tmp_path), 'version': '1.12.0'}[k]
+    storage = MagicMock(spec=SharedDatabaseStorage)
+    storage.db.database_name = 'easytv_db'
+    with patch.object(dmod, 'get_storage', return_value=storage), \
+            patch('xbmcvfs.translatePath', side_effect=lambda p: p):
+        component = d._create_shared_settings()
+    assert isinstance(component, SharedSettings)
+    with patch.object(dmod, 'clone_availability', return_value='ready') as avail:
+        assert component._availability('script.easytv.kids') == 'ready'
+    avail.assert_called_once_with('script.easytv.kids', '1.12.0')
+    component._heartbeat()

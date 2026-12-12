@@ -129,6 +129,8 @@ from resources.lib.constants import (
     TARGET_DETECTION_SLEEP_MS,
 )
 from resources.lib.data.cache_store import load_analysis_caches, save_analysis_caches
+from resources.lib.data.clones import availability as clone_availability
+from resources.lib.data.clones import settings_mtime as clone_settings_mtime
 from resources.lib.data.duration_cache import (
     build_updated_cache,
     calculate_median_duration,
@@ -1329,6 +1331,8 @@ class ServiceDaemon:
         db = storage.db if isinstance(storage, SharedDatabaseStorage) else SharedDatabase()
         profile = xbmcvfs.translatePath(self._addon.getAddonInfo('profile'))
         os.makedirs(profile, exist_ok=True)
+        # A clone is synced only on the main add-on's own version.
+        version = self._addon.getAddonInfo('version')
         return SharedSettings(
             db=db,
             state_path=os.path.join(profile, SYNC_STATE_FILENAME),
@@ -1338,6 +1342,10 @@ class ServiceDaemon:
             addon_factory=xbmcaddon.Addon,
             window=self._window,
             notify=self._notify_settings_received,
+            clone_factory=xbmcaddon.Addon,
+            availability=lambda addon_id: clone_availability(addon_id, version),
+            settings_mtime=clone_settings_mtime,
+            heartbeat=service_heartbeat,
         )
 
     def _notify_settings_received(self, group: str, count: int) -> None:
