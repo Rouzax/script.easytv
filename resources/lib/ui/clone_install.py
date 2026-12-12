@@ -50,7 +50,7 @@ from resources.lib.data.clone_builder import (
     set_clone_icon,
     update_clone,
 )
-from resources.lib.data.clone_choices import apply_choices, valid_choice
+from resources.lib.data.clone_choices import apply_choices, local_choice
 from resources.lib.data.clones import (
     TAKEN,
     folder_state,
@@ -190,8 +190,8 @@ def _missing_playlists(addon_id: str, rows: Mapping[str, Tuple[str, int]]) -> Li
     """The messages for shared playlists this device does not have."""
     clone = fresh_addon(addon_id)
     return [message for key, message in _NO_PLAYLIST_HERE.items()
-            if key in rows and valid_choice(key, rows[key][0])
-            and not valid_choice(key, clone.getSetting(key))]
+            if key in rows and local_choice(key, rows[key][0])
+            and not local_choice(key, clone.getSetting(key))]
 
 
 def install_clone(addon_id: str, name: str, rows: Mapping[str, Tuple[str, int]]) -> bool:

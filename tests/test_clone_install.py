@@ -382,3 +382,19 @@ def test_unusable_id_is_shown_without_install():
     change = model.install_change('script.easytv.kids_(tv', 'Kids (TV', ROWS, CLONE_LABELS, text,
                                   unusable=True)
     assert change.action == '' and change.message == text(32939)
+
+
+# --- Kodi's own default for an empty playlist ----------------------------------
+
+def test_missing_playlist_is_mentioned_over_kodis_none(kodi):
+    # Kodi reports an unset playlist setting as its default, "none".
+    kodi.values[CLONE_ID] = {'user_playlist_path': 'none', 'movie_user_playlist_path': 'none'}
+    assert _install(kodi)
+    assert kodi.messages == ['#32931\n#32932']
+
+
+def test_preview_shows_no_playlist_for_none():
+    rows = {'user_playlist_path': ('none', 2), 'movie_user_playlist_path': ('', 3)}
+    change = model.install_change(CLONE_ID, 'Kids', rows, CLONE_LABELS, text)
+    assert [line.name for line in change.lines
+            if line.name in ('Smart playlist', 'Movie smart playlist')] == []

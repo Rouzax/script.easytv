@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Callable, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from resources.lib.data.clone_choices import playlist_display, valid_choice
+from resources.lib.data.clone_choices import local_choice, playlist_display
 from resources.lib.data.clones import (
     OTHER_VERSION,
     READY,
@@ -213,7 +213,8 @@ def install_change(addon_id: str, name: str, rows: Optional[SharedRows], labels:
             lines.append(ChangeLine(labels[key].name, _shown(describe(key, value, labels, text)),
                                     ''))
     for key, label in _PLAYLIST_LABELS.items():
-        path = valid_choice(key, rows[key][0]) if key in rows else None
+        # Kodi's own default for an unset playlist is "none".
+        path = local_choice(key, rows[key][0]) if key in rows else ''
         if path:
             lines.append(ChangeLine(text(label), _shown(playlist_display(path)), ''))
     message = f"{text(32930)}\n{text(32928) % addon_id}"
