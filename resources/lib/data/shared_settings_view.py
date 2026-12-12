@@ -95,7 +95,13 @@ def _read(what: str, query: Callable[[Any], Any]) -> Any:
             return query(storage.db)
         finally:
             # The window keeps this connection while its dialogs are open.
-            storage.db.end_read()
+            # After a broken connection the commit fails as well, with an
+            # empty error that would replace the read's own.
+            try:
+                storage.db.end_read()
+            except Exception as e:
+                log.debug("Read transaction not ended", event="settings_sync.end_read_fail",
+                          error=type(e).__name__)
     except Exception as e:
         log.warning("Shared settings could not be read",
                     event="settings_sync.view_error", read=what, error=str(e))

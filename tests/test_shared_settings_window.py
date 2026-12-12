@@ -241,6 +241,19 @@ def test_a_window_read_ends_its_transaction(monkeypatch):
     assert order == ["read", "end", "read", "end"]
 
 
+def test_a_failed_read_logs_its_own_error(monkeypatch):
+    # After a broken connection the commit fails too; its empty error
+    # must not replace the cause in the log.
+    db = MagicMock()
+    db.get_devices.side_effect = ConnectionError("server has gone away")
+    db.end_read.side_effect = RuntimeError("(0, '')")
+    _storage(monkeypatch, db)
+    log = MagicMock()
+    monkeypatch.setattr(view, "log", log)
+    assert view.read_devices() is None
+    assert "gone away" in log.warning.call_args.kwargs["error"]
+
+
 def test_read_rows_asks_for_the_addons_settings(monkeypatch):
     db = MagicMock()
     db.get_setting_rows.return_value = {"theme": ("1", 3)}
