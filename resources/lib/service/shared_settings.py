@@ -73,6 +73,7 @@ import threading
 import time
 from typing import TYPE_CHECKING, Callable, Dict, List, Optional, Set, Tuple
 
+from resources.lib.data.clone_choices import CHOICE_KEYS
 from resources.lib.data.clones import MISSING, READY, clean_name
 from resources.lib.data.settings_sync import (
     CLONE_KEYS,
@@ -403,7 +404,7 @@ class SharedSettings:
         return SettingsTarget(
             cid, _CLONE_GROUPS, self._db, lambda: self._clone_factory(cid), None,
             self._busy, lambda _group: self._clone_shared_elsewhere(cid),
-            state or SyncState())
+            state or SyncState(), CHOICE_KEYS)
 
     def _clone_shared_elsewhere(self, cid: str) -> bool:
         return any(cid in device.clones for device in self._db.get_devices()

@@ -44,6 +44,7 @@ class FakeDB:
         self.box_clones = {}
         self.other_clones = {}
         self.calls = []
+        self.queried = []
         self.database_name = 'easytv_db'
 
     def is_available(self):
@@ -68,6 +69,7 @@ class FakeDB:
 
     def get_setting_rows(self, addon_id, setting_ids, since_rev=0):
         self._check()
+        self.queried.append((addon_id, tuple(setting_ids)))
         return {k: v for (a, k), v in self.rows.items()
                 if a == addon_id and k in setting_ids and v[1] > since_rev}
 
@@ -1875,3 +1877,173 @@ def test_clones_checked_only_after_the_first_background_check(db, tmp_path):
     assert box.sync.clones_checked is False
     box.sync.check_clones()
     assert box.sync.clones_checked is True
+
+
+# --- choices a shared clone takes along ---------------------------------------
+
+PL = 'special://profile/playlists/video/'
+KIDS_PL = PL + 'Kids.xsp'
+ICON = 'built-in:icon-ember.png'
+CHOICES = ('user_playlist_path', 'movie_user_playlist_path', 'playlist_source', 'icon_choice')
+
+
+def _choice_rows(db):
+    return {k: v[0] for (a, k), v in db.rows.items() if a == CL and k in CHOICES}
+
+
+def _choice_queries(db):
+    return [ids for addon_id, ids in db.queried if set(ids) & set(CHOICES)]
+
+
+def test_choices_are_written_once(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, others=False, user_playlist_path=KIDS_PL,
+                            playlist_source='1', icon_choice=ICON)
+    assert _choice_rows(db) == {'user_playlist_path': KIDS_PL, 'playlist_source': '1',
+                                'icon_choice': ICON}
+    assert box.clone_state(CL).choices == {
+        'user_playlist_path': KIDS_PL, 'movie_user_playlist_path': '',
+        'playlist_source': '1', 'icon_choice': ICON}
+    writes = len(db.writes)
+    box.sync.check_clones()
+    box.sync.check_clones()
+    assert len(db.writes) == writes
+
+
+def test_second_check_makes_no_extra_query(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    # The join read the choice rows in its own query.
+    assert [ids for ids in _choice_queries(db) if 'theme' not in ids] == []
+    db.queried.clear()
+    box.sync.check_clones()
+    box.sync.check()
+    assert _choice_queries(db) == []
+
+
+def test_main_addon_has_no_choices(db, tmp_path):
+    box = _joined(db, tmp_path, user_playlist_path=KIDS_PL)
+    box.sync.check()
+    assert not any(set(ids) & set(CHOICES) for addon_id, ids in db.queried
+                   if addon_id == ADDON_ID)
+    assert box.state.choices == {}
+
+
+def test_empty_choice_does_not_take_the_row(db, tmp_path):
+    db.put('user_playlist_path', KIDS_PL, CL)
+    box = _shared_clone_box(db, tmp_path, others=False)
+    assert _choice_rows(db) == {'user_playlist_path': KIDS_PL}
+    assert box.clone_state(CL).choices['user_playlist_path'] == ''
+
+
+def test_own_choice_replaces_an_old_row_when_own_values_win(db, tmp_path):
+    db.put('user_playlist_path', PL + 'Old.xsp', CL)
+    _shared_clone_box(db, tmp_path, others=False, user_playlist_path=KIDS_PL)
+    assert _choice_rows(db)['user_playlist_path'] == KIDS_PL
+
+
+def test_second_device_does_not_replace_choices_on_join(db, tmp_path):
+    db.put('user_playlist_path', PL + 'Theirs.xsp', CL)
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    assert _choice_rows(db)['user_playlist_path'] == PL + 'Theirs.xsp'
+    assert box.clones[CL].values['user_playlist_path'] == KIDS_PL
+
+
+def test_refused_row_is_filled_in(db, tmp_path):
+    db.put('user_playlist_path', 'smb://host/x.xsp', CL)
+    _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    assert _choice_rows(db)['user_playlist_path'] == KIDS_PL
+
+
+def test_refused_choice_is_logged_without_its_value(db, tmp_path):
+    secret = 'smb://secret-host/x.xsp'
+    rev = db.put('user_playlist_path', secret, CL)
+    with _logs() as log:
+        box = _shared_clone_box(db, tmp_path)
+        box.sync.check_clones()
+    refused = [c for c in log.warning.call_args_list
+               if c.kwargs.get('event') == 'settings_sync.value_rejected']
+    assert len(refused) == 1
+    assert refused[0].kwargs['key'] == 'user_playlist_path'
+    assert refused[0].kwargs['rev'] == rev
+    assert refused[0].kwargs['length'] == len(secret)
+    assert secret not in str(log.mock_calls)
+
+
+def test_clone_shared_before_choices_existed(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, others=False, user_playlist_path=KIDS_PL)
+    # As a 6a device left it: joined, no choices known, no choice rows.
+    box.sync._clones[CL].state.choices.clear()
+    for key in CHOICES:
+        db.rows.pop((CL, key), None)
+    db.queried.clear()
+    box.sync.check_clones()
+    assert _choice_queries(db) == [CHOICES]
+    assert _choice_rows(db) == {'user_playlist_path': KIDS_PL}
+    db.queried.clear()
+    box.sync.check_clones()
+    assert _choice_queries(db) == []
+
+
+def _failing_choice_writes(db, times):
+    real = db.write_setting
+    left = [times]
+
+    def write_setting(addon_id, setting_id, value, box_id, if_rev_at_most=None):
+        if setting_id in CHOICES and left[0]:
+            left[0] -= 1
+            raise ConnectionError('lost')
+        return real(addon_id, setting_id, value, box_id, if_rev_at_most)
+    db.write_setting = write_setting
+
+
+def test_failed_choice_is_sent_at_the_next_check(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, others=False)
+    box.edit_clone(CL, 'user_playlist_path', KIDS_PL)
+    _failing_choice_writes(db, 1)
+    box.sync.check_clone_edits()
+    assert 'user_playlist_path' not in _choice_rows(db)
+    box.sync.check_clones()
+    assert _choice_rows(db)['user_playlist_path'] == KIDS_PL
+    assert box.clone_state(CL).choices['user_playlist_path'] == KIDS_PL
+
+
+def test_retrying_a_choice_sends_no_other_edit(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, others=False)
+    box.edit_clone(CL, 'user_playlist_path', KIDS_PL)
+    _failing_choice_writes(db, 1)
+    box.sync.check_clone_edits()
+    db.writes.clear()
+    box.sync.check_clones()
+    assert [w[0] for w in db.writes] == ['user_playlist_path']
+
+
+def test_changed_playlist_is_sent(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    box.edit_clone(CL, 'user_playlist_path', PL + 'New.xsp')
+    box.sync.check_clone_edits()
+    assert _choice_rows(db)['user_playlist_path'] == PL + 'New.xsp'
+
+
+def test_choices_are_never_applied_by_sync(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    db.put('user_playlist_path', PL + 'Theirs.xsp', CL)
+    db.put('icon_choice', ICON, CL)
+    box.sync.check_clones()
+    assert box.clones[CL].values['user_playlist_path'] == KIDS_PL
+    assert 'icon_choice' not in box.clones[CL].values
+
+
+def test_leaving_clears_the_choices(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, user_playlist_path=KIDS_PL)
+    box.share()
+    box.sync.on_local_change()
+    box.sync.check_clones()
+    assert box.clone_state(CL).choices == {}
+
+
+def test_new_epoch_clears_the_choices(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, others=False, user_playlist_path=KIDS_PL)
+    db.rows.clear()
+    db.epoch = 'e2'
+    box.sync.check()
+    box.sync.check_clones()
+    assert _choice_rows(db) == {'user_playlist_path': KIDS_PL}

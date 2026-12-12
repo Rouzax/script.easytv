@@ -54,6 +54,7 @@ from typing import (
 )
 
 from resources.lib.constants import PROP_SYNC_APPLYING, SETTINGS_DEFERRED_WARN_AFTER
+from resources.lib.data.clone_choices import local_choice, valid_choice
 from resources.lib.data.settings_sync import (
     SETTING_SYNC_JOINED,
     SHOW_DICT_KEYS,
@@ -91,6 +92,7 @@ class SettingsTarget:
         busy: Callable[[], bool],
         others_share: Callable[[str], bool],
         state: SyncState,
+        choice_keys: Tuple[str, ...] = (),
     ) -> None:
         self.addon_id = addon_id
         self._groups = groups
@@ -103,6 +105,9 @@ class SettingsTarget:
         self._busy = busy
         self._others_share = others_share
         self.state = state
+        # A clone's playlist and icon: sent for another device's install,
+        # never received (see clone_choices).
+        self._choice_keys = choice_keys
         self.box_id = ''
         # Setting ids being applied from the database right now.
         self.applying: Set[str] = set()
@@ -206,6 +211,7 @@ class SettingsTarget:
         if self.state.lost and all(group in self.state.joined for group in active):
             self.state.lost = False
         self._write_marker()
+        self._check_choices()
 
     def _marker_ok(self) -> bool:
         """
@@ -260,6 +266,7 @@ class SettingsTarget:
             # The settings may be replaced before the next join (a clone
             # removed and made again), and that join has to set the marker.
             self.state.marked = False
+            self.state.choices = {}
         return bool(left)
 
     def send_edits(self, active: Sequence[str]) -> Tuple[bool, bool]:
@@ -305,6 +312,8 @@ class SettingsTarget:
             log.warning("Settings edits kept to send later",
                         event="settings_sync.send_failed", keys=kept, error=error,
                         **self._log_ids)
+        elif online is not False:
+            changed = self._check_choices() or changed
         return changed, bool(kept)
 
     def record_local_write(self, key: str, value: str, id_moves: Dict[str, str]) -> bool:
@@ -339,7 +348,9 @@ class SettingsTarget:
         # another box in it they are old values nobody uses. Settings that
         # were lost are defaults, never worth keeping.
         own_wins = not self.state.lost and not self._others_share(group)
-        rows = self._db.get_setting_rows(self.addon_id, self._groups[group], 0)
+        # The choice rows come along in the same query.
+        rows = self._db.get_setting_rows(self.addon_id,
+                                         self._groups[group] + self._choice_keys, 0)
         addon = self._addon_factory()
         self.state.unannounced.setdefault(group, 0)
         changes: Dict[str, Tuple[str, str]] = {}
@@ -372,6 +383,71 @@ class SettingsTarget:
         log.info("Joined shared settings", event="settings_sync.join", group=group,
                  changed={k: {'old': o, 'new': n} for k, (o, n) in changes.items()} or None,
                  **self._log_ids)
+        self._check_choices(rows, own_wins)
+
+    def _check_choices(self, rows: Optional[Mapping[str, Tuple[str, int]]] = None,
+                       own_wins: Optional[bool] = None) -> bool:
+        """
+        Send the choices that changed here. True when the state changed.
+
+        A key without an entry (just joined, joined by an older EasyTV, or
+        after leaving or a cleared database) is settled once: this device's
+        choice is written only where no valid one is stored or its values
+        win, and the local value is remembered in every outcome, so a
+        later look needs no query. A key whose entry differs from the local
+        value is written; only a write that worked is remembered, so a
+        failed one is tried again by the next look.
+        """
+        if not self._choice_keys or not self.state.joined:
+            return False
+        addon = self._addon_factory()
+        local = {key: local_choice(key, addon.getSetting(key)) for key in self._choice_keys}
+        unsettled = [key for key in self._choice_keys if key not in self.state.choices]
+        if unsettled and rows is None:
+            rows = self._db.get_setting_rows(self.addon_id, unsettled, 0)
+        if unsettled and own_wins is None:
+            own_wins = not self.state.lost and not any(
+                self._others_share(group) for group in self.state.joined)
+        changed = False
+        for key in self._choice_keys:
+            value = local[key]
+            if key in self.state.choices:
+                if self.state.choices[key] == value:
+                    continue
+                # An emptied choice leaves the stored one for other devices.
+                if value and not self._send_choice(key, value):
+                    continue
+            else:
+                shared = self._stored_choice(key, (rows or {}).get(key))
+                if value and value != shared and (not shared or own_wins) \
+                        and not self._send_choice(key, value):
+                    continue
+            self.state.choices[key] = value
+            changed = True
+        return changed
+
+    def _stored_choice(self, key: str, row: Optional[Tuple[str, int]]) -> str:
+        """The choice in a row, '' when it holds none or one this device refuses."""
+        if row is None:
+            return ''
+        raw, rev = row
+        if valid_choice(key, raw) is None and (key, rev) not in self._rejected:
+            self._rejected.add((key, rev))
+            log.warning("Invalid shared setting ignored", event="settings_sync.value_rejected",
+                        key=key, rev=rev, length=len(raw) if isinstance(raw, str) else None,
+                        **self._log_ids)
+        return local_choice(key, raw)
+
+    def _send_choice(self, key: str, value: str) -> bool:
+        try:
+            rev = self._db.write_setting(self.addon_id, key, value, self.box_id)
+        except Exception as e:
+            log.warning("Settings edits kept to send later", event="settings_sync.send_failed",
+                        keys=[key], error=str(e), **self._log_ids)
+            return False
+        log.info("Settings edit sent", event="settings_sync.send", key=key, rev=rev,
+                 **self._log_ids)
+        return True
 
     def _queue_unsent_edits(self) -> None:
         """
