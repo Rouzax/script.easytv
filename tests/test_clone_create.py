@@ -194,6 +194,7 @@ def test_unreachable_database_asks_the_plain_question_at_once(kodi):
     kodi.properties['EasyTV.Sync.State'] = 'unreachable'
     kodi.read_result = None
     kodi.make(True)
+    assert kodi.reads == []
     assert kodi.questions[1] == '#32921'
     assert kodi.shared == [CLONE_ID]
 

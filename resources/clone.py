@@ -119,15 +119,18 @@ def Main() -> None:
         dialog.ok('EasyTV', lang(32145))
         return
 
-    sync_on = xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(PROP_SYNC_STATE) != ''
-    can_share = sync_on and is_clone_id(san_name)
+    sync_state = xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(PROP_SYNC_STATE)
+    can_share = sync_state != '' and is_clone_id(san_name)
+    # A fresh connection here would wait out its timeouts behind the progress
+    # dialog; the plain question needs no read.
+    can_read = can_share and sync_state != 'unreachable'
 
     # Modal, so it shows on top of everything else.
     progress = xbmcgui.DialogProgress()
     progress.create("EasyTV", "Creating clone...")
     shared: Optional[Shared] = None
     try:
-        if can_share:
+        if can_read:
             progress.update(5, "Reading shared settings...")
             shared = read_clone_share(san_name, CLONE_KEYS + CHOICE_KEYS, progress.iscanceled)
         # A removed clone with this id may have left the switch on.
