@@ -517,8 +517,8 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 
 | Event | Level | Description |
 |-------|-------|-------------|
-| `settings_sync.switch` | INFO | The user turned a setting group on or off in the Shared settings window (logger `'ui'`). Fields: `group`, `on` |
-| `settings_sync.switch_slow` | WARNING | The service had not joined or left the group after 10 s (logger `'ui'`); it does so at its next check. Fields: `group`, `waited_ms` |
+| `settings_sync.switch` | INFO | The user turned a setting group or a clone on or off in the Shared settings window (logger `'ui'`). Fields: `group` or `addon_id`, `on` |
+| `settings_sync.switch_slow` | WARNING | The service had not joined or left the group or clone after 10 s (logger `'ui'`); it does so at its next check. Fields: `group` (a group or clone id), `waited_ms` |
 | `settings_sync.view_error` | WARNING | The Shared settings window could not read the shared database (logger `'shareddb'`). Fields: `read`, `error` |
 | `settings_sync.start` | INFO | Startup reconcile finished before the first library scan. Fields: `applied` (settings changed), `rev` |
 | `settings_sync.start_failed` | WARNING | The shared settings could not be read at start; local values are used, and random-order picks from startup refreshes and library scans are not written to the shared database until the first successful check. Field: `error` |
@@ -538,7 +538,12 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 | `settings_sync.epoch_changed` | INFO | The shared sync data was cleared, or an older database backup was put back; this box joins again |
 | `settings_sync.box_conflict` | WARNING | Another box already uses this box's id (a copied system image); a new id was made. Fields: `old_box_id`, `box_id` |
 | `settings_sync.check_error` | WARNING | A background check, or recording one of EasyTV's own setting rewrites, failed; logged once until it works again. Fields: `error`, sometimes `key` |
-| `settings_sync.check_recovered` | INFO | Background checks work again |
+| `settings_sync.check_recovered` | INFO | Background checks work again; for a clone, field `addon_id` |
+| `settings_sync.clone_paused` | INFO | A shared clone can't be synced now; its state is kept and it catches up once it can. Fields: `addon_id`, `reason` (`other_version`, `disabled` or `missing`) |
+| `settings_sync.clone_error` | WARNING / DEBUG | One clone's sync failed; the other clones go on. WARNING once until it works again (fields `addon_id`, `error`); DEBUG when a clone's settings screen texts could not be refreshed (logger `'daemon'`) |
+| `settings_sync.settings_lost` | WARNING | An add-on that had joined lost its settings file (the marker `sync_joined` is gone on two checks in a row): it joins again and the shared values win. Field: `addon_id` for a clone |
+
+Events about a clone carry its `addon_id`; the others are about the main add-on.
 
 ### sync_state Events (Logger: 'settings')
 

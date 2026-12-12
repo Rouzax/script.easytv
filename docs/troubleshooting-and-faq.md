@@ -201,6 +201,8 @@ EasyTV doesn't seem to filter by your smart playlist.
 3. Verify it shows expected content
 4. If empty in Kodi, the rules need adjustment
 
+**"No smart playlist is chosen on this device yet":** EasyTV is set to filter by a default playlist, but no playlist file is chosen on this device. The playlist file is never shared between devices, so after turning on sync for the Show filter group, or sharing a clone, choose it on each device under **Settings → Shows → Show Filter → Choose playlist file...**.
+
 ---
 
 ### Duration Filter Not Working
@@ -263,6 +265,16 @@ If you're using [multi-instance sync](multi-instance-sync.md), these are the mos
 2. Read the line at the top of that window. If it says a received change waits, stop the video and close any settings or add-on information screen on that device.
 3. If it says the shared database can't be reached, see [Database Unavailable](#database-unavailable).
 4. Check that the setting can be shared: see [Settings That Are Never Shared](multi-instance-sync.md#settings-that-are-never-shared).
+
+#### A Clone's Settings Don't Arrive
+
+**Symptoms:** You changed a clone's settings on one device, but the clone with the same name on another device keeps its own values.
+
+**Solutions:**
+1. Open **Shared settings...** on both devices and check that the clone is listed and **On** on each of them. A clone made with a different name is a different clone.
+2. If the clone shows **Update first**, open it and choose **Update**. If it shows **Disabled**, enable it under **Add-ons → My add-ons**.
+3. Close the clone's settings screen: a change is sent after the screen closes.
+4. Check that the setting can be shared: see [Sharing a Clone's Settings](multi-instance-sync.md#sharing-a-clones-settings).
 
 #### pymysql Missing
 
