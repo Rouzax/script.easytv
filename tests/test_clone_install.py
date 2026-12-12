@@ -98,12 +98,18 @@ def test_install_shows_the_shared_values():
 
 
 def test_label_codes_are_stripped_from_the_preview():
+    # A valid playlist name may hold brackets; they must not reach a label.
+    rows = {'user_playlist_path': (PL + '[COLOR red]x.xsp', 2)}
+    change = model.install_change(CLONE_ID, 'Kids', rows, CLONE_LABELS, text)
+    shown = [line.before for line in change.lines]
+    assert shown == ['COLOR redx']
+
+
+def test_refused_playlists_are_not_shown():
     rows = {'user_playlist_path': (PL + '[COLOR red]x[/COLOR].xsp', 2),
             'movie_user_playlist_path': ('smb://host/[B]y[/B].xsp', 3)}
     change = model.install_change(CLONE_ID, 'Kids', rows, CLONE_LABELS, text)
-    shown = ' '.join(f'{line.name} {line.before}' for line in change.lines)
-    assert '[' not in shown and ']' not in shown
-    assert 'y' not in [line.before for line in change.lines]
+    assert change.lines == []
 
 
 def test_name_in_use_is_shown_without_install():
