@@ -67,7 +67,7 @@ def test_values_are_shown_as_the_settings_screen_does(sid, value, shown):
 def test_rows_list_every_group_in_order():
     rows = model.group_rows(["tracking", "look"], [], ME, LABELS, text)
     assert [r.group for r in rows] == list(ss.GROUPS)
-    assert [r.state for r in rows] == ["Always shared", "On", "Off", "Off", "Off", "Off"]
+    assert [r.state for r in rows] == ["Always shared", "On", "Off", "Off", "Off", "Off", "Off"]
     assert rows[1].name == "Look and episode list"
     assert rows[1].settings.startswith("Theme, View style, Sort by")
 

@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+#
+#  Copyright (C) 2024-2026 Rouzax
+#
+#  SPDX-License-Identifier: GPL-3.0-or-later
+#  See LICENSE.txt for more information.
+#
+"""
+The EasyTV clones installed on this device, read from disk.
+
+A clone's own ``addon.xml`` is the source, not Kodi's add-on list: Kodi's
+version info lags behind for a while after a clone update. Names come from
+files anyone could have edited, so they are cleaned before they are shown.
+
+Logging:
+    Logger: 'data' (via get_logger)
+    Key events: none (callers log what they do with the result)
+    See LOGGING.md for full guidelines.
+"""
+from __future__ import annotations
+
+import os
+import xml.etree.ElementTree as ET
+from typing import List, NamedTuple, Optional
+
+import xbmcaddon
+import xbmcvfs
+
+from resources.lib.data.settings_sync import is_clone_id
+
+READY = 'ready'
+OTHER_VERSION = 'other_version'
+DISABLED = 'disabled'
+MISSING = 'missing'
+
+MAX_NAME_CHARS = 64
+
+
+class Clone(NamedTuple):
+    addon_id: str
+    name: str
+    version: str
+
+
+def clean_name(text: str, fallback: str) -> str:
+    """A name safe to show in a Kodi label: printable, stripped, short."""
+    # isprintable() is False for control characters and lone surrogates,
+    # which crash Kodi's string API; square brackets would start label codes.
+    name = ''.join(c for c in text if c.isprintable() and c not in '[]').strip()
+    return name[:MAX_NAME_CHARS] or fallback
+
+
+def _addons_dir() -> str:
+    return xbmcvfs.translatePath('special://home/addons')
+
+
+def read_clone(addon_id: str, addons_dir: Optional[str] = None) -> Optional[Clone]:
+    """The clone in its folder; None when missing, unreadable or not that clone."""
+    if not is_clone_id(addon_id):
+        return None
+    path = os.path.join(addons_dir or _addons_dir(), addon_id, 'addon.xml')
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError):
+        return None
+    version = root.get('version')
+    # The folder name decides which clone Kodi loads, so a copied folder
+    # whose addon.xml names another clone is not that clone.
+    if root.tag != 'addon' or root.get('id') != addon_id or not version:
+        return None
+    return Clone(addon_id, clean_name(root.get('name') or '', addon_id), version)
+
+
+def installed_clones(addons_dir: Optional[str] = None) -> List[Clone]:
+    """Every readable clone, in name order (case ignored)."""
+    folder = addons_dir or _addons_dir()
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return []
+    found = [clone for clone in (read_clone(name, folder) for name in names)
+             if clone is not None]
+    return sorted(found, key=lambda clone: (clone.name.casefold(), clone.addon_id))
+
+
+def settings_mtime(addon_id: str) -> int:
+    """st_mtime_ns of the clone's settings.xml; 0 when there is none."""
+    if not is_clone_id(addon_id):
+        return 0
+    path = os.path.join(xbmcvfs.translatePath('special://profile/addon_data/'),
+                        addon_id, 'settings.xml')
+    try:
+        return os.stat(path).st_mtime_ns
+    except OSError:
+        return 0
+
+
+def availability(addon_id: str, version: str) -> str:
+    """
+    Whether a clone can be synced: READY, OTHER_VERSION, DISABLED or MISSING.
+
+    DISABLED wins over OTHER_VERSION: enabling it is the first thing to do.
+    """
+    try:
+        clone = read_clone(addon_id)
+        if clone is None:
+            return MISSING
+        try:
+            xbmcaddon.Addon(addon_id)
+        except RuntimeError:
+            return DISABLED
+        return READY if clone.version == version else OTHER_VERSION
+    except Exception:
+        # The service checks every few seconds: a surprise here must pause
+        # the clone, never stop the check.
+        return MISSING

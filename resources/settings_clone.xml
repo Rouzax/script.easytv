@@ -821,6 +821,14 @@
 					<control type="toggle" />
 				</setting>
 
+				<!-- True once settings sync applied a join here; gone means the
+				     settings were lost, so they must not be sent as edits. -->
+				<setting id="sync_joined" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
 				<setting id="user_playlist_path" type="string" visible="false">
 					<level>4</level>
 					<default>none</default>

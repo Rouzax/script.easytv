@@ -1993,3 +1993,7 @@ msgstr ""
 msgctxt "#32908"
 msgid "The copy was created, but Kodi did not enable it. You can enable it in Kodi's settings: Add-ons, My add-ons, Program add-ons."
 msgstr ""
+
+msgctxt "#32909"
+msgid "Choose what happens when you launch EasyTV. Shared with your other devices if 'When I open EasyTV' is on in Shared settings."
+msgstr ""
