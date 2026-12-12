@@ -1,4 +1,5 @@
 """Tests for SharedSettings: join, receive, apply, send (sync step 4)."""
+import contextlib
 import json
 import sys
 from unittest.mock import MagicMock, patch
@@ -8,9 +9,19 @@ import pytest
 from resources.lib.constants import PROP_SYNC_APPLYING
 from resources.lib.data.settings_sync import GROUPS
 from resources.lib.data.shared_db import Device
+from resources.lib.service import settings_target
 from resources.lib.service import shared_settings as mod
 from resources.lib.service.shared_settings import ADDON_ID, SharedSettings
 from resources.lib.service.sync_state import load_sync_state
+
+
+@contextlib.contextmanager
+def _logs():
+    """One mock for the logs of SharedSettings and of its per-add-on targets."""
+    log = MagicMock()
+    with patch.object(mod, 'log', log), patch.object(settings_target, 'log', log):
+        yield log
+
 
 RO = 'random_order_shows'
 PS = 'include_positioned_specials'
@@ -220,7 +231,7 @@ def test_registered_box_with_other_fingerprint_regenerates(db, tmp_path):
     first = next(iter(db.boxes))
     db.boxes[first] = 'Another box|00:11:22:33:44:FF'
     box2 = Box(db, tmp_path)
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box2.start()
     assert len(db.boxes) == 2
     assert any(c.kwargs.get('event') == 'settings_sync.box_conflict'
@@ -243,7 +254,7 @@ def test_start_before_the_network_is_ready_keeps_box_id(db, tmp_path):
     box.start()
     slow = Box(db, tmp_path)
     slow.fp = 'Box a|'
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         slow.start()
     assert db.boxes == {box.sync._box_id: 'Box a|00:11:22:33:44:61'}
     assert slow.sync._box_id == box.sync._box_id
@@ -260,7 +271,7 @@ def test_identity_checked_in_a_later_check_once_the_mac_is_known(db, tmp_path):
     copy.start()
     assert copy.sync._box_id == first.sync._box_id
     with patch.object(mod, 'host_fingerprint', return_value='Box b|00:11:22:33:44:62') as fp, \
-            patch.object(mod, 'log'):
+            _logs():
         copy.sync.check()
         copy.sync.check()
     assert copy.sync._box_id != first.sync._box_id
@@ -297,10 +308,10 @@ def test_receive_applies_rows_newer_than_cursor(db, tmp_path):
 def test_invalid_row_logged_once_per_rev(db, tmp_path):
     box = _joined(db, tmp_path)
     db.put(PS, 'yes')
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box.sync.check()
         # The same row read again (cursor moved back) is not logged again.
-        box.sync._state.last_applied_rev = 0
+        box.sync._main.state.last_applied_rev = 0
         box.sync.check()
         db.put(PS, 'maybe')
         box.sync.check()
@@ -325,7 +336,7 @@ def test_readback_mismatch_defers_and_keeps_snapshot(db, tmp_path):
     before = box.state.snapshot[PS]
     db.put(PS, 'true')
     box.store.drop = True
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         for _ in range(5):
             box.sync.check()
     assert box.state.snapshot[PS]['value'] == 'false'
@@ -392,7 +403,7 @@ def test_waiting_value_replaced_by_a_refused_one_stops_waiting(db, tmp_path):
 def test_deferred_key_dropped_when_row_not_newer(db, tmp_path):
     box = _joined(db, tmp_path)
     sets_before = len(box.store.sets)
-    box.sync._state.deferred[PS] = 1
+    box.sync._main.state.deferred[PS] = 1
     assert box.sync.check() == []
     assert box.state.deferred == {}
     assert len(box.store.sets) == sets_before
@@ -443,7 +454,7 @@ def test_unchanged_values_are_not_sent(db, tmp_path):
 def test_marked_keys_are_not_sent(db, tmp_path):
     box = _joined(db, tmp_path)
     box.store.values[PS] = 'true'
-    box.sync._applying = {PS}
+    box.sync._main.applying = {PS}
     box.sync.on_local_change()
     assert db.writes == []
 
@@ -515,7 +526,7 @@ def test_edits_are_kept_without_a_send_while_the_database_is_unavailable(db, tmp
     edits = _edit_four_keys(box)
     db.fail = True
     db.calls.clear()
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box.sync.on_local_change()
     assert db.calls == []
     assert set(box.state.pending) == set(edits)
@@ -538,7 +549,7 @@ def test_pending_sent_conditionally_and_newer_peer_wins(db, tmp_path):
     box.sync.on_local_change()
     db.fail = False
     db.put(PS, 'false')  # a peer saved after this box lost its connection
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box.sync.check()
     assert any(c.kwargs.get('event') == 'settings_sync.pending_lost'
                for c in log.info.call_args_list + log.warning.call_args_list)
@@ -582,7 +593,7 @@ def test_edit_made_while_database_down_at_start_is_sent_when_it_answers(db, tmp_
     box = _joined(db, tmp_path)
     db.fail = True
     again = _restarted(db, tmp_path, box)
-    with patch.object(mod, 'log'):
+    with _logs():
         again.start()
         again.store.values[PS] = 'true'
         again.sync.on_local_change()
@@ -622,7 +633,7 @@ def test_local_write_updates_snapshot_only(db, tmp_path):
     box = _joined(db, tmp_path, **{RO: d(5, 7)})
     box.sync.local_write(RO, d(7), {})
     box.store.values[RO] = d(7)
-    assert box.sync._state.snapshot[RO]['value'] == d(7)
+    assert box.sync._main.state.snapshot[RO]['value'] == d(7)
     box.sync.on_local_change()
     assert db.writes == []
     assert db.rows[(ADDON_ID, RO)][0] == d(5, 7)
@@ -634,7 +645,7 @@ def test_id_move_written_back_when_shared_row_unchanged(db, tmp_path):
     box.sync.local_write(RO, moved, {'5': '9'})
     assert db.rows[(ADDON_ID, RO)][0] == moved
     rev = db.rows[(ADDON_ID, RO)][1]
-    assert box.sync._state.snapshot[RO] == {'value': moved, 'rev': rev}
+    assert box.sync._main.state.snapshot[RO] == {'value': moved, 'rev': rev}
 
 
 def test_id_move_keeps_ids_pruned_only_here(db, tmp_path):
@@ -660,8 +671,8 @@ def test_local_write_never_raises(db, tmp_path):
 
 def test_new_epoch_drops_pending_and_rejoins(db, tmp_path):
     box = _joined(db, tmp_path, **{PS: 'true'})
-    box.sync._state.pending = {RO: 3}
-    box.sync._state.deferred = {RO: 1}
+    box.sync._main.state.pending = {RO: 3}
+    box.sync._main.state.deferred = {RO: 1}
     db.rows.clear()
     db.epoch = 'e2'
     box.sync.check()
@@ -691,16 +702,16 @@ def test_a_counter_that_went_back_joins_again(db, tmp_path):
 def test_start_failure_marks_unreconciled(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.start() is False
     assert box.sync.reconciled is False
-    assert box.sync._state.unreconciled is True
+    assert box.sync._main.state.unreconciled is True
 
 
 def test_first_receive_clears_unreconciled(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         box.start()
     db.fail = False
     box.sync.check()
@@ -711,7 +722,7 @@ def test_first_receive_clears_unreconciled(db, tmp_path):
 def test_check_while_down_reports_nothing_and_keeps_state(db, tmp_path):
     box = _joined(db, tmp_path)
     db.fail = True
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         assert box.sync.check() == []
         assert box.sync.check() == []
     assert box.sync.reconciled is True
@@ -760,7 +771,7 @@ def test_unavailable_database_is_not_queried(db, tmp_path):
     box = Box(db, tmp_path)
     db.fail = True
     db.get_settings_meta = MagicMock(side_effect=AssertionError("queried"))
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.start() is False
         assert box.sync.check() == []
 
@@ -768,7 +779,7 @@ def test_unavailable_database_is_not_queried(db, tmp_path):
 def test_start_failure_before_first_contact_writes_no_database_entry(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         box.start()
     with open(box.path) as fh:
         assert json.load(fh).get('databases', {}) == {}
@@ -778,7 +789,7 @@ def test_settings_tables_created_later_let_the_box_reconcile(db, tmp_path):
     db.settings_tables_ready = False
     db.tables_creatable = False
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.start() is False
     assert box.sync.reconciled is False
     db.tables_creatable = True
@@ -859,7 +870,7 @@ def test_applied_keys_are_reported_when_a_later_step_fails(db, tmp_path):
     db.put(RO, d(4))
     box.store.values['sync_group_look'] = 'true'
     with patch.object(db, 'get_devices', side_effect=ConnectionError("gone")), \
-            patch.object(mod, 'log'):
+            _logs():
         assert box.sync.check() == [RO]
     assert box.sync.check() == []
 
@@ -868,7 +879,7 @@ def test_failed_send_is_not_reported_as_connected(db, tmp_path):
     box = _joined(db, tmp_path)
     box.store.values[PS] = 'true'
     with patch.object(db, 'write_setting', side_effect=ConnectionError("gone")), \
-            patch.object(mod, 'log'):
+            _logs():
         box.sync.on_local_change()
     assert box.sync.status()[0] == 'unreachable'
 
@@ -876,7 +887,7 @@ def test_failed_send_is_not_reported_as_connected(db, tmp_path):
 def test_checked_is_the_time_of_the_last_contact(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'), patch.object(mod.time, 'strftime', return_value='21:04'):
+    with _logs(), patch.object(mod.time, 'strftime', return_value='21:04'):
         box.start()
         assert box.sync.checked == ''
         db.fail = False
@@ -909,7 +920,7 @@ def test_stop_takes_the_box_off_the_other_devices_lists(db, tmp_path):
     box.sync.stop()
     assert list(db.box_groups.values()) == [[]]
     db.fail = True
-    with patch.object(mod, 'log'):
+    with _logs():
         box.sync.stop()  # never raises
 
 
@@ -963,8 +974,8 @@ def test_joining_does_not_hide_changes_of_other_groups(db, tmp_path):
 
 def test_switched_off_group_neither_receives_nor_sends(db, tmp_path):
     box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
-    box.sync._state.pending['theme'] = 1
-    box.sync._state.deferred['sort_by'] = 1
+    box.sync._main.state.pending['theme'] = 1
+    box.sync._main.state.deferred['sort_by'] = 1
     assert _switch(box, False) == []
     st = box.state
     assert st.joined == {'tracking'}
@@ -1019,7 +1030,7 @@ def test_edit_right_after_a_join_survives_an_outage(db, tmp_path):
     _switch(box, True)
     db.fail = True
     box.store.values['theme'] = '3'
-    with patch.object(mod, 'log'):
+    with _logs():
         box.sync.on_local_change()
     db.fail = False
     box.sync.check()
@@ -1031,7 +1042,7 @@ def test_invalid_optional_row_is_not_applied(db, tmp_path):
     box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
     db.put('theme', '7')
     db.put('limit_shows', 'yes')
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.sync.check() == []
     assert (box.store.values['theme'], box.store.values['limit_shows']) == ('0', 'false')
 
@@ -1087,7 +1098,7 @@ def test_switch_on_while_database_is_down_joins_later(db, tmp_path):
     box = _joined(db, tmp_path, **LOOK)
     db.put('theme', '2')
     db.fail = True
-    with patch.object(mod, 'log'):
+    with _logs():
         assert _switch(box, True) == []
     assert box.store.values['theme'] == '0'
     assert box.sync.status()[0] == 'unreachable'
@@ -1140,7 +1151,7 @@ def test_box_is_seen_again_once_a_day(db, tmp_path):
 def test_status_reports_unreachable_before_the_first_contact(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         box.start()
         assert box.sync.status() == ('unreachable', 0)
         db.fail = False
