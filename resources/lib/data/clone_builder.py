@@ -161,7 +161,9 @@ def build_clone(source: str, target: str, addon_id: str, name: str, version: str
 
     ``before_swap`` runs once the build has worked and before anything in
     ``addons/`` changes. On any failure an existing clone at ``target`` stays
-    as it was and CloneBuildError is raised; SystemExit passes through.
+    as it was and CloneBuildError is raised; SystemExit passes through. If
+    it cannot be put back after a failed swap, it is left in the temp
+    folder as ``easytv-old-<id>``.
     """
     _take_lock(addon_id)
     temp = _temp_dir()
@@ -184,7 +186,10 @@ def build_clone(source: str, target: str, addon_id: str, name: str, version: str
         raise
     finally:
         shutil.rmtree(build, ignore_errors=True)
-        shutil.rmtree(old, ignore_errors=True)
+        # Without a clone at target, the set-aside one is the only copy:
+        # keep it for the user. The next build of this id clears it.
+        if os.path.isdir(target):
+            shutil.rmtree(old, ignore_errors=True)
         _home().clearProperty(_lock_key(addon_id))
 
 
@@ -200,7 +205,12 @@ def _swap(build: str, target: str, old: str) -> None:
     except BaseException as error:
         if had_old and not os.path.isdir(target):
             # One rename: retries could be cut off while Kodi stops the script.
-            _rename(old, target, retry=False)
+            try:
+                _rename(old, target, retry=False)
+            except OSError as put_back:
+                if isinstance(error, OSError):
+                    raise CloneBuildError(
+                        f'old clone not put back: {type(put_back).__name__}') from put_back
         if isinstance(error, OSError):
             raise CloneBuildError(f'clone not swapped in: {type(error).__name__}') from error
         raise

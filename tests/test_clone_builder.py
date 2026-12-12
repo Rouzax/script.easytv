@@ -217,6 +217,25 @@ def test_failed_or_stopped_swap_keeps_the_old_clone(kodi, monkeypatch, error, nt
     assert _temp_names(kodi) == []
 
 
+def test_failed_put_back_keeps_the_old_clone(kodi, monkeypatch):
+    kodi.build(name='Old')
+    real = os.rename
+    calls = []
+
+    def rename(src, dst):
+        calls.append((src, dst))
+        if len(calls) >= 2:
+            raise OSError('locked')
+        real(src, dst)
+    monkeypatch.setattr(cb.os, 'rename', rename)
+    with pytest.raises(cb.CloneBuildError):
+        kodi.build(name='New')
+    assert not os.path.isdir(kodi.target())
+    kept = kodi.addons / 'temp' / f'easytv-old-{KIDS}' / 'addon.xml'
+    assert ET.parse(kept).getroot().get('name') == 'Old'
+    assert kodi.properties == {}
+
+
 def test_locked_file_is_tried_again(kodi, monkeypatch):
     kodi.build(name='Old')
     real = os.rename
