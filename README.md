@@ -94,6 +94,7 @@ See the [Installation page in the docs](https://rouzax.github.io/script.easytv/d
 | [Smart Playlist Examples](https://rouzax.github.io/script.easytv/docs/smart-playlist-examples/) | Ready-to-use playlist files |
 | [Random-Order Shows](https://rouzax.github.io/script.easytv/docs/random-order-shows/) | Shuffle-friendly content |
 | [Clones](https://rouzax.github.io/script.easytv/docs/clones/) | Multiple EasyTV instances with independent settings |
+| [Example Setup](https://rouzax.github.io/script.easytv/docs/example-setups/) | Four clones as home menu channels, step by step |
 | [Menu Icons](https://rouzax.github.io/script.easytv/docs/menu-icons/) | Icons for EasyTV and its clones in your home menu |
 | [Episode Export](https://rouzax.github.io/script.easytv/docs/episode-export/) | Copy next episodes for offline viewing |
 | [Auto-Generated Playlists](https://rouzax.github.io/script.easytv/docs/auto-generated-playlists/) | Smart playlists for skin widgets and channel surfing |
