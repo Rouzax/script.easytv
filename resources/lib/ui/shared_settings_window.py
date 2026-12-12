@@ -41,6 +41,7 @@ from resources.lib.constants import (
     PROP_SYNC_BOX,
     PROP_SYNC_CHECKED,
     PROP_SYNC_CLONES,
+    PROP_SYNC_CLONES_READY,
     PROP_SYNC_GROUPS,
     PROP_SYNC_STATE,
     PROP_SYNC_WAITING,
@@ -224,7 +225,9 @@ def change_clone(addon_id: str, name: str, labels: Dict[str, SettingLabels],
         if devices is not None:
             shared = read_rows(addon_id, CLONE_KEYS)
             elsewhere = shared_elsewhere(addon_id, devices, _home().getProperty(PROP_SYNC_BOX))
-    change = clone_change(name, reason, is_on, shared, elsewhere, local or {}, labels, lang)
+    pending = not _home().getProperty(PROP_SYNC_CLONES_READY)
+    change = clone_change(name, reason, is_on, shared, elsewhere, local or {}, labels, lang,
+                          pending)
     if not _ask(change) or change.turn_on is None:
         return
     # Clones uninstalled since are dropped: nothing could sync them. One the
@@ -239,7 +242,9 @@ def change_clone(addon_id: str, name: str, labels: Dict[str, SettingLabels],
     log.info("Setting group switched", event="settings_sync.switch",
              addon_id=addon_id, on=change.turn_on)
     on_switch()
-    _wait_for_service(addon_id, change.turn_on, PROP_SYNC_CLONES)
+    # Before its first clone check the service would not answer in time.
+    if not pending:
+        _wait_for_service(addon_id, change.turn_on, PROP_SYNC_CLONES)
 
 
 class SharedSettingsWindow(xbmcgui.WindowXMLDialog):

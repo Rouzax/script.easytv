@@ -117,6 +117,7 @@ from resources.lib.constants import (
     PROP_SYNC_BOX,
     PROP_SYNC_CHECKED,
     PROP_SYNC_CLONES,
+    PROP_SYNC_CLONES_READY,
     PROP_SYNC_GROUPS,
     PROP_SYNC_PENDING_SHOWS,
     PROP_SYNC_STATE,
@@ -1391,6 +1392,8 @@ class ServiceDaemon:
         self._window.setProperty(PROP_SYNC_BOX, box)
         self._window.setProperty(PROP_SYNC_GROUPS, ','.join(groups))
         self._window.setProperty(PROP_SYNC_CLONES, ','.join(self._shared_settings.sharing_clones()))
+        self._window.setProperty(PROP_SYNC_CLONES_READY,
+                                 'true' if self._shared_settings.clones_checked else '')
 
     def _start_settings_sync(self) -> None:
         """Start settings sync when multi-instance sync is on; never raises."""
@@ -1414,7 +1417,7 @@ class ServiceDaemon:
             self._shared_settings.stop()
         self._shared_settings = None
         for prop in (PROP_SYNC_STATE, PROP_SYNC_CHECKED, PROP_SYNC_WAITING,
-                     PROP_SYNC_BOX, PROP_SYNC_GROUPS, PROP_SYNC_CLONES):
+                     PROP_SYNC_BOX, PROP_SYNC_GROUPS, PROP_SYNC_CLONES, PROP_SYNC_CLONES_READY):
             self._window.clearProperty(prop)
 
     def _random_picks_writable(self) -> bool:

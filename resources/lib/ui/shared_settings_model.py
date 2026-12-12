@@ -14,7 +14,7 @@ Logging:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from resources.lib.data.clones import OTHER_VERSION, READY, Clone
@@ -206,19 +206,23 @@ def change_for(heading: str, keys: Sequence[str], shared: Optional[SharedRows],
 
 def clone_change(name: str, reason: str, is_on: bool, shared: Optional[SharedRows],
                  elsewhere: bool, local: Mapping[str, str], labels: Labels,
-                 text: Text) -> Change:
+                 text: Text, pending: bool = False) -> Change:
     """
     What selecting a clone offers. A clone that cannot be synced now only
     says why; one that is shared can still be turned off, which needs no
-    database.
+    database. ``pending``: the service has not done its first clone check,
+    so a switch takes effect only then.
     """
     if reason != READY:
         if is_on:
             return Change(name, text(_not_ready(reason)[1]), [], (text(32836), ''),
                           text(32839), False)
         return Change(name, text(_not_ready(reason)[1]), [], (text(32836), ''), '', None)
-    return change_for(name, CLONE_KEYS, shared, local, labels, text, is_on=is_on,
-                      elsewhere=elsewhere, clone=True)
+    change = change_for(name, CLONE_KEYS, shared, local, labels, text, is_on=is_on,
+                        elsewhere=elsewhere, clone=True)
+    if pending and change.turn_on is not None:
+        change = replace(change, message=f"{change.message} {text(32919)}")
+    return change
 
 
 _STATUS_IDS: Dict[str, int] = {'ok': 32846, 'unreachable': 32847, 'waiting': 32848}

@@ -2033,3 +2033,7 @@ msgstr ""
 msgctxt "#32918"
 msgid "No other device shares this copy. This device's settings become the shared ones for every device that has a copy with the same name."
 msgstr ""
+
+msgctxt "#32919"
+msgid "EasyTV is still starting on this device, so this takes effect within a minute."
+msgstr ""

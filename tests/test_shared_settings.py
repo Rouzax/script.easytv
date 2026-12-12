@@ -1868,3 +1868,10 @@ def test_clones_wait_for_the_first_background_check(db, tmp_path):
     assert box.sync._box_id not in db.box_clones
     box.sync.check_clones()
     assert box.clone_state(CL).joined == {'clone'}
+
+
+def test_clones_checked_only_after_the_first_background_check(db, tmp_path):
+    box = _joined(db, tmp_path)
+    assert box.sync.clones_checked is False
+    box.sync.check_clones()
+    assert box.sync.clones_checked is True

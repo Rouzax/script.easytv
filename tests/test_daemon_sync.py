@@ -704,6 +704,7 @@ class TestSettingsSyncWiring:
         d._shared_settings.status.return_value = ('ok', 0)
         d._shared_settings.sharing.return_value = ('box-me', ['tracking', 'look'])
         d._shared_settings.sharing_clones.return_value = []
+        d._shared_settings.clones_checked = True
         d._shared_settings.checked = '21:04'
         d._shared_settings.check.return_value = []
         d._settings_sync_ticks = 0
@@ -928,13 +929,13 @@ class TestSettingsSyncWiring:
         d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'ok', 'Checked': '21:04', 'Waiting': '0',
                                        'Box': 'box-me', 'Groups': 'tracking,look',
-                                       'Clones': ''}
+                                       'Clones': '', 'ClonesReady': 'true'}
         d._shared_settings.status.return_value = ('waiting', 2)
         d._shared_settings.checked = '21:05'
         d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'waiting', 'Checked': '21:05', 'Waiting': '2',
                                        'Box': 'box-me', 'Groups': 'tracking,look',
-                                       'Clones': ''}
+                                       'Clones': '', 'ClonesReady': 'true'}
 
     def test_unreachable_status_keeps_the_last_good_check_time(self):
         d = self._daemon()
@@ -944,7 +945,7 @@ class TestSettingsSyncWiring:
         d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'unreachable', 'Checked': '21:04', 'Waiting': '0',
                                        'Box': 'box-me', 'Groups': 'tracking,look',
-                                       'Clones': ''}
+                                       'Clones': '', 'ClonesReady': 'true'}
 
     def test_status_properties_cleared_when_sync_stops(self):
         d = self._daemon()
@@ -1160,6 +1161,18 @@ class TestCloneSyncWiring:
         d._window.setProperty.assert_any_call(PROP_SYNC_CLONES, self.CL)
         d._stop_settings_sync()
         d._window.clearProperty.assert_any_call(PROP_SYNC_CLONES)
+
+    def test_clones_ready_is_published_and_cleared(self):
+        from resources.lib.constants import PROP_SYNC_CLONES_READY
+        d = self._daemon()
+        d._shared_settings.clones_checked = False
+        d._publish_sync_status()
+        d._window.setProperty.assert_any_call(PROP_SYNC_CLONES_READY, '')
+        d._shared_settings.clones_checked = True
+        d._publish_sync_status()
+        d._window.setProperty.assert_any_call(PROP_SYNC_CLONES_READY, 'true')
+        d._stop_settings_sync()
+        d._window.clearProperty.assert_any_call(PROP_SYNC_CLONES_READY)
 
     def test_clone_join_notification_names_the_clone(self):
         from resources.lib.service import daemon as dmod

@@ -243,7 +243,8 @@ class _Kodi:
     def __init__(self, monkeypatch, **settings):
         self.settings = dict(LOCAL, **settings)
         self.home = {"EasyTV.Sync.State": "ok", "EasyTV.Sync.Checked": "21:04",
-                     "EasyTV.Sync.Waiting": "0", "EasyTV.Sync.Groups": "tracking"}
+                     "EasyTV.Sync.Waiting": "0", "EasyTV.Sync.Groups": "tracking",
+                     "EasyTV.Sync.ClonesReady": "true"}
         self.shared = {"theme": ("3", 5)}
         self.devices = [_device(DEN, "Den", "tracking", "look")]
         self.writes = []
@@ -673,3 +674,25 @@ def test_switching_a_clone_keeps_one_that_is_mid_update(kodi):
     # News was listed when the window opened; its update has its folder away now.
     win.change_clone(KIDS, "Kids", CLONE_LABELS, listed=[KIDS, NEWS])
     assert kodi.writes == [("shared_clones", '["script.easytv.kids", "script.easytv.news"]')]
+
+
+def test_clone_switch_before_the_first_check_does_not_wait(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.home["EasyTV.Sync.ClonesReady"] = ""
+    kodi.service_joins = False
+    _choose_clone()
+    assert kodi.writes == [("shared_clones", '["script.easytv.kids"]')]
+    assert kodi.slept == 0
+
+
+def test_clone_change_before_the_first_check_says_when_it_follows(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.home["EasyTV.Sync.ClonesReady"] = ""
+    _choose_clone()
+    assert kodi.shown[0].message.endswith(text(32919))
+
+
+def test_clone_change_after_the_first_check_says_nothing_extra(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    _choose_clone()
+    assert text(32919) not in kodi.shown[0].message

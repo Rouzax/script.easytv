@@ -219,6 +219,12 @@ class SharedSettings:
         with self._lock:
             return self._box_id, [g for g in GROUPS if g in self._main.state.joined]
 
+    @property
+    def clones_checked(self) -> bool:
+        """Whether the first background check has looked at the clones."""
+        with self._lock:
+            return self._handled_clones is not None
+
     def sharing_clones(self) -> List[str]:
         """The clones this box has joined."""
         with self._lock:
