@@ -1997,3 +1997,7 @@ msgstr ""
 msgctxt "#32909"
 msgid "Choose what happens when you launch EasyTV. Shared with your other devices if 'When I open EasyTV' is on in Shared settings."
 msgstr ""
+
+msgctxt "#32910"
+msgid "No smart playlist is chosen on this device yet. Choose one in the settings, under Shows filter."
+msgstr ""

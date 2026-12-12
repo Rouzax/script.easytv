@@ -703,6 +703,7 @@ class TestSettingsSyncWiring:
         d._shared_settings = MagicMock()
         d._shared_settings.status.return_value = ('ok', 0)
         d._shared_settings.sharing.return_value = ('box-me', ['tracking', 'look'])
+        d._shared_settings.sharing_clones.return_value = []
         d._shared_settings.checked = '21:04'
         d._shared_settings.check.return_value = []
         d._settings_sync_ticks = 0
@@ -926,12 +927,14 @@ class TestSettingsSyncWiring:
         d._shared_settings.checked = '21:04'
         d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'ok', 'Checked': '21:04', 'Waiting': '0',
-                                       'Box': 'box-me', 'Groups': 'tracking,look'}
+                                       'Box': 'box-me', 'Groups': 'tracking,look',
+                                       'Clones': ''}
         d._shared_settings.status.return_value = ('waiting', 2)
         d._shared_settings.checked = '21:05'
         d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'waiting', 'Checked': '21:05', 'Waiting': '2',
-                                       'Box': 'box-me', 'Groups': 'tracking,look'}
+                                       'Box': 'box-me', 'Groups': 'tracking,look',
+                                       'Clones': ''}
 
     def test_unreachable_status_keeps_the_last_good_check_time(self):
         d = self._daemon()
@@ -940,7 +943,8 @@ class TestSettingsSyncWiring:
         d._shared_settings.status.return_value = ('unreachable', 0)
         d._check_settings_sync(force=True)
         assert self._sync_props(d) == {'State': 'unreachable', 'Checked': '21:04', 'Waiting': '0',
-                                       'Box': 'box-me', 'Groups': 'tracking,look'}
+                                       'Box': 'box-me', 'Groups': 'tracking,look',
+                                       'Clones': ''}
 
     def test_status_properties_cleared_when_sync_stops(self):
         d = self._daemon()
@@ -1079,3 +1083,173 @@ def test_real_shared_settings_can_be_created(tmp_path):
         assert component._availability('script.easytv.kids') == 'ready'
     avail.assert_called_once_with('script.easytv.kids', '1.12.0')
     component._heartbeat()
+
+
+class TestCloneSyncWiring:
+    """The service drives clone settings sync (sync step 6a)."""
+
+    CL = 'script.easytv.kids'
+
+    def _daemon(self):
+        d = _make_daemon()
+        d._shared_settings = MagicMock()
+        d._shared_settings.status.return_value = ('ok', 0)
+        d._shared_settings.sharing.return_value = ('box-me', ['tracking'])
+        d._shared_settings.sharing_clones.return_value = [self.CL]
+        d._shared_settings.checked = '21:04'
+        d._shared_settings.check.return_value = []
+        d._shared_settings.check_clone_edits.return_value = False
+        d._shared_settings.take_applied_clones.return_value = {}
+        d._settings_sync_ticks = 0
+        return d
+
+    def test_clone_edits_are_checked_every_five_seconds(self):
+        from resources.lib.constants import CLONE_WATCH_INTERVAL_TICKS
+        assert CLONE_WATCH_INTERVAL_TICKS == 50
+        d = self._daemon()
+        for _ in range(CLONE_WATCH_INTERVAL_TICKS - 1):
+            d._check_clone_edits()
+        d._shared_settings.check_clone_edits.assert_not_called()
+        d._check_clone_edits()
+        d._shared_settings.check_clone_edits.assert_called_once()
+
+    def test_clone_watch_does_nothing_without_sync(self):
+        d = self._daemon()
+        d._shared_settings = None
+        for _ in range(100):
+            d._check_clone_edits()
+        d._check_clone_sync()
+
+    def test_clone_watch_runs_as_its_own_tick_step(self):
+        from resources.lib.service import daemon as dmod
+        source = open(dmod.__file__, encoding='utf-8').read()
+        assert '_run_step("clone_edits", self._check_clone_edits)' in source
+        assert '_run_step("clone_sync", self._check_clone_sync)' in source
+        assert source.index('"shared_db_sync"') < source.index('"clone_sync"')
+
+    def test_applied_clone_lists_refresh_that_clones_mirrors(self):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        d._shared_settings.check_clone_edits.return_value = True
+        d._shared_settings.take_applied_clones.return_value = {self.CL: ['selection']}
+        d._clone_watch_ticks = 49
+        clone_addon = MagicMock()
+        with patch.object(dmod, 'init_display_settings') as init_display, \
+                patch.object(dmod.xbmcaddon, 'Addon', return_value=clone_addon) as addon:
+            d._check_clone_edits()
+        addon.assert_called_once_with(self.CL)
+        init_display.assert_called_once_with(clone_addon, clone=True)
+
+    def test_applied_clone_keys_do_not_reload_the_service_settings(self):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        d._shared_settings.take_applied_clones.return_value = {self.CL: ['theme']}
+        d._clone_sync_due = True
+        with patch.object(dmod, 'init_display_settings'), \
+                patch.object(type(d), '_reload_settings') as reload, \
+                patch.object(type(d), 'refresh_show_episodes') as refresh:
+            d._check_clone_sync()
+        reload.assert_not_called()
+        refresh.assert_not_called()
+        d._shared_settings.check_clones.assert_called_once()
+
+    def test_joined_clones_are_published_and_cleared(self):
+        from resources.lib.constants import PROP_SYNC_CLONES
+        d = self._daemon()
+        d._publish_sync_status()
+        d._window.setProperty.assert_any_call(PROP_SYNC_CLONES, self.CL)
+        d._stop_settings_sync()
+        d._window.clearProperty.assert_any_call(PROP_SYNC_CLONES)
+
+    def test_clone_join_notification_names_the_clone(self):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        clone = MagicMock()
+        clone.getAddonInfo.side_effect = lambda k: {'name': '[B]Kids', 'path': '/p'}[k]
+        dialog = MagicMock()
+        with patch.object(dmod.xbmcaddon, 'Addon', return_value=clone), \
+                patch.object(dmod.xbmcgui, 'Dialog', return_value=dialog), \
+                patch.object(dmod, 'lang', side_effect=lambda i: '%s: %d' if i == 32817 else '?'):
+            d._notify_settings_received(self.CL, 3)
+        assert dialog.notification.call_args.args[1] == 'BKids: 3'
+
+    def test_group_notification_is_unchanged(self):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        dialog = MagicMock()
+        with patch.object(dmod.xbmcgui, 'Dialog', return_value=dialog), \
+                patch.object(dmod, 'lang', side_effect=lambda i: '%s: %d' if i == 32817 else 'Look'):
+            d._notify_settings_received('look', 2)
+        assert dialog.notification.call_args.args[1] == 'Look: 2'
+
+    def test_clones_run_after_the_tracking_sync_on_open(self):
+        d = self._daemon()
+        order = []
+        d._window.getProperty.side_effect = lambda k: '1' if k == PROP_FORCE_SYNC else ''
+        d._shared_settings.check.side_effect = lambda: order.append('main') or []
+        d._shared_settings.check_clones.side_effect = lambda: order.append('clones')
+        with patch.object(type(d), '_check_shared_db_sync',
+                          side_effect=lambda force=False: order.append('tracking')):
+            d._process_force_sync()
+        assert order == ['main', 'tracking', 'clones']
+
+    def test_regular_check_runs_clones_once_after_the_main_addon(self):
+        d = self._daemon()
+        d._check_clone_sync()
+        d._shared_settings.check_clones.assert_not_called()
+        d._check_settings_sync(force=True)
+        d._check_clone_sync()
+        d._check_clone_sync()
+        d._shared_settings.check_clones.assert_called_once()
+
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_failed_clone_refresh_does_not_drop_the_main_addons_changes(self, mock_load):
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        d._settings.include_positioned_specials = False
+        mock_load.return_value = MagicMock(received_random_changes=[7],
+                                           include_positioned_specials=False)
+        d._shared_settings.check.return_value = ['random_order_shows']
+        d._shared_settings.take_applied_clones.return_value = {
+            self.CL: ['selection'], 'script.easytv.news': ['selection']}
+        calls = []
+
+        def init_display(addon, clone=False):
+            calls.append(clone)
+            if clone and len(calls) == 2:
+                raise RuntimeError('clone gone')
+        with patch.object(dmod, 'init_display_settings', side_effect=init_display), \
+                patch.object(type(d), '_adopt_shared_rows') as adopt:
+            d._check_settings_sync(force=True)
+            d._check_clone_sync()
+        adopt.assert_called_once_with([7])
+        assert calls == [False, True, True]
+
+    @patch('resources.lib.service.daemon.get_bool_setting', return_value=True)
+    @patch('resources.lib.service.daemon.load_settings')
+    def test_switch_in_the_window_is_published_at_once(self, mock_load, _sync):
+        from resources.lib.constants import PROP_SYNC_CLONES
+        from resources.lib.service import daemon as dmod
+        d = self._daemon()
+        mock_load.return_value = MagicMock(include_positioned_specials=False,
+                                           maintainsmartplaylist=False)
+        d._settings.include_positioned_specials = False
+        d._settings.maintainsmartplaylist = False
+        d._window.getProperty.return_value = ''
+        d._shared_settings.on_local_change.return_value = []
+        d._shared_settings.take_applied_clones.return_value = {self.CL: []}
+        with patch.object(dmod, 'init_display_settings') as init_display:
+            d._on_settings_changed()
+        d._window.setProperty.assert_any_call(PROP_SYNC_CLONES, self.CL)
+        assert init_display.call_args.kwargs == {'clone': True}
+
+    def test_display_refresh_skips_ids_a_clone_lacks(self):
+        from resources.lib.service import settings as smod
+        for clone in (False, True):
+            addon = MagicMock()
+            addon.getSetting.return_value = ''
+            with patch.object(smod, 'lang', return_value='x'):
+                smod.init_display_settings(addon, clone=clone)
+            written = {c.args[0] for c in addon.setSetting.call_args_list}
+            assert ('smartplaylist_filter_display' in written) is not clone
+            assert 'playlist_file_display' in written

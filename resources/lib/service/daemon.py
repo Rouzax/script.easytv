@@ -90,6 +90,7 @@ import xbmcgui
 import xbmcvfs
 
 from resources.lib.constants import (
+    CLONE_WATCH_INTERVAL_TICKS,
     CUSTOM_ICON_BACKUP,
     DAEMON_LOOP_SLEEP_MS,
     # Database startup timing
@@ -115,6 +116,7 @@ from resources.lib.constants import (
     PROP_SYNC_APPLYING,
     PROP_SYNC_BOX,
     PROP_SYNC_CHECKED,
+    PROP_SYNC_CLONES,
     PROP_SYNC_GROUPS,
     PROP_SYNC_PENDING_SHOWS,
     PROP_SYNC_STATE,
@@ -130,6 +132,7 @@ from resources.lib.constants import (
 )
 from resources.lib.data.cache_store import load_analysis_caches, save_analysis_caches
 from resources.lib.data.clones import availability as clone_availability
+from resources.lib.data.clones import clean_name
 from resources.lib.data.clones import settings_mtime as clone_settings_mtime
 from resources.lib.data.duration_cache import (
     build_updated_cache,
@@ -353,6 +356,9 @@ class ServiceDaemon:
     # Settings sync: present only while multi-instance sync is on.
     _shared_settings: Optional[SharedSettings] = None
     _settings_sync_ticks: int = 0
+    _clone_watch_ticks: int = 0
+    # Set by a settings check; clones follow after the tracking sync.
+    _clone_sync_due: bool = False
     
     def __init__(
         self,
@@ -588,6 +594,8 @@ class ServiceDaemon:
             self._run_step("library_update", self._process_library_update)
             self._run_step("settings_sync", self._check_settings_sync)
             self._run_step("shared_db_sync", self._check_shared_db_sync)
+            self._run_step("clone_sync", self._check_clone_sync)
+            self._run_step("clone_edits", self._check_clone_edits)
             self._run_step("force_sync", self._process_force_sync)
             self._run_step("sync_pending", self._process_sync_pending_shows)
             self._run_step("regenerate_request", self._process_regenerate_request)
@@ -1318,9 +1326,11 @@ class ServiceDaemon:
             return
         self._window.clearProperty(PROP_FORCE_SYNC)
         # Settings first: a received random-order list changes which rows
-        # the tracking sync below has to read.
+        # the tracking sync below has to read. Clones last, so opening
+        # EasyTV waits for the main add-on and its episodes first.
         self._check_settings_sync(force=True)
         self._check_shared_db_sync(force=True)
+        self._check_clone_sync()
 
     # -- settings sync -----------------------------------------------------
 
@@ -1349,9 +1359,17 @@ class ServiceDaemon:
         )
 
     def _notify_settings_received(self, group: str, count: int) -> None:
-        icon = os.path.join(self._addon.getAddonInfo('path'), 'icon.png')
+        """Tell the user a join changed settings; ``group`` is a group or a clone id."""
+        if group in GROUP_NAME_IDS:
+            name = lang(GROUP_NAME_IDS[group])
+            path = self._addon.getAddonInfo('path')
+        else:
+            clone = xbmcaddon.Addon(group)
+            name = clean_name(clone.getAddonInfo('name'), group)
+            path = clone.getAddonInfo('path')
         xbmcgui.Dialog().notification(
-            'EasyTV', lang(32817) % (lang(GROUP_NAME_IDS[group]), count), icon, NOTIFICATION_DURATION_MS)
+            'EasyTV', lang(32817) % (name, count), os.path.join(path, 'icon.png'),
+            NOTIFICATION_DURATION_MS)
 
     def _publish_sync_status(self) -> None:
         """Say how settings sync is doing, for the Shared settings window."""
@@ -1364,6 +1382,7 @@ class ServiceDaemon:
         box, groups = self._shared_settings.sharing()
         self._window.setProperty(PROP_SYNC_BOX, box)
         self._window.setProperty(PROP_SYNC_GROUPS, ','.join(groups))
+        self._window.setProperty(PROP_SYNC_CLONES, ','.join(self._shared_settings.sharing_clones()))
 
     def _start_settings_sync(self) -> None:
         """Start settings sync when multi-instance sync is on; never raises."""
@@ -1387,7 +1406,7 @@ class ServiceDaemon:
             self._shared_settings.stop()
         self._shared_settings = None
         for prop in (PROP_SYNC_STATE, PROP_SYNC_CHECKED, PROP_SYNC_WAITING,
-                     PROP_SYNC_BOX, PROP_SYNC_GROUPS):
+                     PROP_SYNC_BOX, PROP_SYNC_GROUPS, PROP_SYNC_CLONES):
             self._window.clearProperty(prop)
 
     def _random_picks_writable(self) -> bool:
@@ -1412,9 +1431,53 @@ class ServiceDaemon:
                 return
         self._settings_sync_ticks = 0
         received = component.check()
+        self._clone_sync_due = True
         self._publish_sync_status()
         if received:
             self._apply_received_settings(set(received))
+
+    def _check_clone_sync(self) -> None:
+        """Sync the shared clones once after each settings check."""
+        component = self._shared_settings
+        if component is None or not self._clone_sync_due:
+            return
+        self._clone_sync_due = False
+        component.check_clones()
+        self._apply_clone_changes()
+        self._publish_sync_status()
+
+    def _check_clone_edits(self) -> None:
+        """Send shared clones' edits every CLONE_WATCH_INTERVAL_TICKS."""
+        component = self._shared_settings
+        if component is None:
+            return
+        self._clone_watch_ticks += 1
+        if self._clone_watch_ticks < CLONE_WATCH_INTERVAL_TICKS:
+            return
+        self._clone_watch_ticks = 0
+        if component.check_clone_edits():
+            self._apply_clone_changes()
+            self._publish_sync_status()
+
+    def _apply_clone_changes(self) -> None:
+        """
+        Refresh the settings screen texts of clones whose settings changed.
+
+        A clone's settings are its own: the service's settings and next
+        episodes never depend on them.
+        """
+        component = self._shared_settings
+        if component is None:
+            return
+        for addon_id in component.take_applied_clones():
+            try:
+                init_display_settings(xbmcaddon.Addon(addon_id), clone=True)
+            except Exception as e:
+                # A clone removed or disabled meanwhile; the next change
+                # refreshes it.
+                self._log.debug("Clone display settings not refreshed",
+                                event="settings_sync.clone_error", addon_id=addon_id,
+                                error=str(e))
 
     def _apply_received_settings(self, keys: Set[str]) -> None:
         """Act on settings another box saved, now written to this box."""
@@ -2481,6 +2544,7 @@ class ServiceDaemon:
             # the settings callback for that write finds nothing new.
             if merged:
                 self._apply_received_settings(set(merged))
+            self._apply_clone_changes()
             # After the last settings write: the Shared settings window takes
             # this as the sign that it may write again.
             self._publish_sync_status()
