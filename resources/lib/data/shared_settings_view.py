@@ -133,15 +133,10 @@ def read_clone_share(
     connection uses the advertised database with schema setup skipped,
     as a clone's own storage does: the service owns the tables.
     """
-    name = _home_property(PROP_SHARED_DB_NAME)
-    if not name:
+    db = shared_db.SharedDatabase.for_advertised(
+        _home_property(PROP_SHARED_DB_NAME), _home_property(PROP_SHARED_DB_TABLE_PREFIX) or '')
+    if db is None:
         return None
-    db = shared_db.SharedDatabase()
-    prefix = _home_property(PROP_SHARED_DB_TABLE_PREFIX) or ''
-    db._easytv_db_name = name
-    db._table_prefix = prefix
-    db._use_separate_db = prefix == ''
-    db._schema_initialized = True
     try:
         if cancelled() or not db.is_available() or cancelled():
             return None

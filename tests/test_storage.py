@@ -457,6 +457,24 @@ class TestGetStorageCloneFallback:
         result = get_storage()
         assert isinstance(result, SharedDatabaseStorage)
 
+    def test_clone_refuses_a_prefix_the_service_never_advertises(self, mocker):
+        from resources.lib.constants import (
+            PROP_SHARED_DB_NAME,
+            PROP_SHARED_DB_TABLE_PREFIX,
+        )
+        from resources.lib.data import storage as storage_mod
+        from resources.lib.data.shared_db import SharedDatabase
+        from resources.lib.data.storage import WindowPropertyStorage, get_storage
+
+        mocker.patch.object(storage_mod, 'get_bool_setting', return_value=False)
+        props = {PROP_SHARED_DB_NAME: 'easytv_mastervideo',
+                 PROP_SHARED_DB_TABLE_PREFIX: 'x; DROP TABLE t; --'}
+        mock_window = mocker.patch.object(storage_mod, 'WINDOW')
+        mock_window.getProperty.side_effect = lambda key: props.get(key, '')
+        mocker.patch.object(SharedDatabase, 'is_available', return_value=True)
+
+        assert isinstance(get_storage(), WindowPropertyStorage)
+
     def test_clone_falls_back_when_advertised_db_unavailable(self, mocker):
         """Clone falls back if advertised DB is unreachable."""
         from resources.lib.data import storage as storage_mod
@@ -480,7 +498,7 @@ class TestGetStorageCloneFallback:
         mock_db_class = mocker.patch(
             'resources.lib.data.shared_db.SharedDatabase'
         )
-        mock_db_instance = mock_db_class.return_value
+        mock_db_instance = mock_db_class.for_advertised.return_value
         mock_db_instance.is_available.return_value = False
 
         result = get_storage()

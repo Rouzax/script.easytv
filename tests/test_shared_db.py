@@ -336,6 +336,32 @@ class TestIsAvailableDoesNotMutateAdvertisedConfig:
         )
 
 
+class TestForAdvertised:
+    """A connection to the database the main add-on's service advertises."""
+
+    @pytest.mark.parametrize("prefix, separate", [("", True), ("easytv_", False)])
+    def test_sets_up_the_advertised_database(self, prefix, separate):
+        from resources.lib.data.shared_db import SharedDatabase
+        db = SharedDatabase.for_advertised("easytv_my-videos", prefix)
+        assert db is not None
+        assert db._easytv_db_name == "easytv_my-videos"
+        assert db._table_prefix == prefix
+        assert db._use_separate_db is separate
+        # The service owns the tables.
+        assert db._schema_initialized
+
+    @pytest.mark.parametrize("name, prefix", [
+        ("", ""),
+        ("easytv_db", "x; DROP TABLE t; --"),
+        ("easytv_db", "other_"),
+    ])
+    def test_refuses_what_the_service_never_advertises(self, name, prefix):
+        # The prefix goes into SQL text; anything else on the box can set
+        # the property.
+        from resources.lib.data.shared_db import SharedDatabase
+        assert SharedDatabase.for_advertised(name, prefix) is None
+
+
 class TestGetShowTrackingBulkWithRev:
     """Tests for SharedDatabase.get_show_tracking_bulk_with_rev()."""
 

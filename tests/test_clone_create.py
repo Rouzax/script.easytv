@@ -335,8 +335,14 @@ def test_clone_button_closes_the_settings_screen():
 
 # --- the one read -------------------------------------------------------------
 
-def test_both_reads_use_one_connection_without_schema_setup(monkeypatch):
+def _with_the_real_factory(fake, monkeypatch):
+    """Put a fake database in place, still set up by the real factory."""
     from resources.lib.data import shared_db
+    fake.for_advertised = classmethod(shared_db.SharedDatabase.for_advertised.__func__)
+    monkeypatch.setattr(shared_db, 'SharedDatabase', fake)
+
+
+def test_both_reads_use_one_connection_without_schema_setup(monkeypatch):
     made = []
 
     class DB:
@@ -361,7 +367,7 @@ def test_both_reads_use_one_connection_without_schema_setup(monkeypatch):
 
         def close(self):
             self.closed = True
-    monkeypatch.setattr(shared_db, 'SharedDatabase', DB)
+    _with_the_real_factory(DB, monkeypatch)
     home = {'EasyTV.SharedDB.db_name': 'easytv_db', 'EasyTV.SharedDB.table_prefix': ''}
     monkeypatch.setattr(view, '_home_property', home.get)
     devices, rows = view.read_clone_share(CLONE_ID, ['theme'])
@@ -371,13 +377,24 @@ def test_both_reads_use_one_connection_without_schema_setup(monkeypatch):
     assert rows == {'theme': ('1', 2)} and devices[0].box_id == 'other'
 
 
+def test_read_refuses_a_prefix_the_service_never_advertises(monkeypatch):
+    from resources.lib.data import shared_db
+    for name, result in (('is_available', True), ('get_devices', []),
+                         ('get_setting_rows', {}), ('close', None)):
+        monkeypatch.setattr(shared_db.SharedDatabase, name,
+                            lambda *a, _r=result, **k: _r)
+    home = {'EasyTV.SharedDB.db_name': 'easytv_db',
+            'EasyTV.SharedDB.table_prefix': 'x; DROP TABLE t; --'}
+    monkeypatch.setattr(view, '_home_property', home.get)
+    assert view.read_clone_share(CLONE_ID, ['theme']) is None
+
+
 def test_read_without_an_advertised_database_is_none(monkeypatch):
     monkeypatch.setattr(view, '_home_property', lambda key: '')
     assert view.read_clone_share(CLONE_ID, ['theme']) is None
 
 
 def test_cancelled_read_asks_the_plain_question(monkeypatch):
-    from resources.lib.data import shared_db
 
     class DB:
         def __init__(self):
@@ -394,7 +411,7 @@ def test_cancelled_read_asks_the_plain_question(monkeypatch):
 
         def close(self):
             pass
-    monkeypatch.setattr(shared_db, 'SharedDatabase', DB)
+    _with_the_real_factory(DB, monkeypatch)
     monkeypatch.setattr(view, '_home_property', {'EasyTV.SharedDB.db_name': 'x'}.get)
     assert view.read_clone_share(CLONE_ID, ['theme'], cancelled=lambda: True) is None
 
@@ -402,7 +419,6 @@ def test_cancelled_read_asks_the_plain_question(monkeypatch):
 def test_failed_read_is_none_and_logged_without_row_text(monkeypatch):
     from unittest.mock import MagicMock
 
-    from resources.lib.data import shared_db
 
     class DB:
         def is_available(self):
@@ -413,7 +429,7 @@ def test_failed_read_is_none_and_logged_without_row_text(monkeypatch):
 
         def close(self):
             pass
-    monkeypatch.setattr(shared_db, 'SharedDatabase', DB)
+    _with_the_real_factory(DB, monkeypatch)
     monkeypatch.setattr(view, '_home_property', {'EasyTV.SharedDB.db_name': 'x'}.get)
     log = MagicMock()
     monkeypatch.setattr(view, 'log', log)
