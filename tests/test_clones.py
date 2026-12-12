@@ -101,3 +101,15 @@ def test_availability_of_a_missing_clone(tmp_path):
 def test_availability_never_raises(tmp_path):
     with patch.object(clones, '_addons_dir', side_effect=OSError('boom')):
         assert clones.availability('script.easytv.kids', '1.12.0') == clones.MISSING
+
+
+@pytest.mark.parametrize("name", ["Kids", "Kids.", "...Kids", "Ki..ds", "My Show (2024)", "!!!",
+                                  "...", "x" * 150, "Ünïcode"])
+def test_every_clone_name_gives_a_valid_id(name):
+    from resources.lib.data.settings_sync import is_clone_id
+    assert is_clone_id("script.easytv." + clones.clone_suffix(name))
+
+
+def test_clone_suffix_keeps_plain_names():
+    assert clones.clone_suffix("Season Premiere") == "season_premiere"
+    assert clones.clone_suffix("!!!") == "clone"

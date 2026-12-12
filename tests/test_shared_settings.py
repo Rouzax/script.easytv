@@ -130,6 +130,7 @@ class Store:
         # Keys whose setSetting raises, and what runs after each write.
         self.raise_on = set()
         self.on_set = None
+        self.on_get = None
         self.broken = False
 
     def factory(self):
@@ -138,6 +139,8 @@ class Store:
         def get_setting(k):
             if self.broken:
                 raise RuntimeError('settings unreadable')
+            if self.on_get:
+                self.on_get()
             return self.values.get(k, '')
         addon.getSetting.side_effect = get_setting
         addon.getAddonInfo.side_effect = lambda k: self.values.get(k, '')
@@ -1247,6 +1250,8 @@ def _clone_box(db, tmp_path, name='a', others=True, **clone_values):
         db.other_clones = {CL: 'Kids', CL2: 'News'}
     box = _joined(db, tmp_path, name=name)
     box.add_clone(CL, name='Kids', **clone_values)
+    # The service's first background check; switches only act after it.
+    box.sync.check_clones()
     return box
 
 
@@ -1814,3 +1819,52 @@ def test_clone_switched_off_while_database_is_down_sends_nothing(db, tmp_path):
     with _logs():
         box.sync.check_clone_edits()
     assert db.rows.get((CL, 'theme'), ('x',))[0] != '3'
+
+
+def test_clone_log_lines_name_the_clone(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.flags['ui'] = True
+    db.put('theme', '2', CL)
+    with _logs() as log:
+        box.sync.check_clones()
+    deferred = [c for c in log.debug.call_args_list
+                if c.kwargs.get('event') == 'settings_sync.apply_deferred']
+    assert deferred and all(c.kwargs.get('addon_id') == CL for c in deferred)
+
+
+def test_main_lost_settings_log_names_no_addon(db, tmp_path):
+    box = _joined(db, tmp_path, sync_group_look='true')
+    box.sync.on_local_change()
+    box.store.values.pop('sync_joined', None)
+    with _logs() as log:
+        box.sync.check()
+        box.sync.check()
+    lost = [c for c in log.warning.call_args_list
+            if c.kwargs.get('event') == 'settings_sync.settings_lost']
+    assert lost and 'addon_id' not in lost[0].kwargs
+
+
+def test_clone_disabled_during_its_run_is_paused_not_an_error(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.put('theme', '2', CL)
+
+    def disabled_now():
+        box.avail[CL] = 'disabled'
+        raise RuntimeError('add-on not found')
+    box.clones[CL].on_get = disabled_now
+    with _logs() as log:
+        box.sync.check_clones()
+    assert 'settings_sync.clone_error' not in _events(log)
+    assert 'settings_sync.clone_paused' in _events(log, 'info')
+
+
+def test_clones_wait_for_the_first_background_check(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.add_clone(CL, name='Kids')
+    db.other_clones = {CL: 'Kids'}
+    box.share(CL)
+    box.sync.on_local_change()
+    assert box.sync.sharing_clones() == []
+    assert box.sync._box_id not in db.box_clones
+    box.sync.check_clones()
+    assert box.clone_state(CL).joined == {'clone'}

@@ -497,7 +497,8 @@ def test_launch_group_row_says_what_it_does():
 def test_clone_rows_show_name_state_and_what_they_share():
     rows = _clone_rows(shared=[KIDS])
     assert [(r.group, r.name, r.state) for r in rows] == [(KIDS, "Kids", "On"), (NEWS, "News", "Off")]
-    assert rows[0].settings == "All of this copy's settings, except playlist files, its icon and debug logging"
+    assert rows[0].settings == ("All of this copy's settings, except playlist files, whether to ask "
+                                "for a playlist, its icon and debug logging")
 
 
 def test_clone_row_names_other_devices():
@@ -659,3 +660,16 @@ def test_selecting_a_clone_row_opens_the_clone_change(kodi, monkeypatch):
     selected.getLabel.return_value = "Kids"
     window.onClick(win.LIST)
     assert kodi.shown[-1].heading == "Kids"
+
+
+def test_clone_row_line_names_everything_not_shared():
+    row, = _clone_rows(clones=[Clone(KIDS, "Kids", "1.12.0")])
+    assert "whether to ask for a playlist" in row.settings
+
+
+def test_switching_a_clone_keeps_one_that_is_mid_update(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.settings["shared_clones"] = '["script.easytv.news"]'
+    # News was listed when the window opened; its update has its folder away now.
+    win.change_clone(KIDS, "Kids", CLONE_LABELS, listed=[KIDS, NEWS])
+    assert kodi.writes == [("shared_clones", '["script.easytv.kids", "script.easytv.news"]')]

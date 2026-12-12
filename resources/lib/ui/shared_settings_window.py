@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import os
 import threading
-from typing import Callable, Dict, List, Optional, cast
+from typing import Callable, Collection, Dict, List, Optional, cast
 
 import xbmc
 import xbmcaddon
@@ -204,12 +204,14 @@ def change_group(group: str, labels: Dict[str, SettingLabels],
 
 
 def change_clone(addon_id: str, name: str, labels: Dict[str, SettingLabels],
-                 on_switch: Callable[[], None] = lambda: None) -> None:
+                 on_switch: Callable[[], None] = lambda: None,
+                 listed: Collection[str] = ()) -> None:
     """
     Show what sharing a clone does, and do it when confirmed.
 
     A clone that cannot be synced now is not read: a disabled clone's
     settings may be missing, and an outdated one's may not match its keys.
+    ``listed`` are the clones the window showed.
     """
     reason = availability(addon_id, _main_version())
     is_on = addon_id in shared_clone_ids(fresh_addon())
@@ -225,8 +227,9 @@ def change_clone(addon_id: str, name: str, labels: Dict[str, SettingLabels],
     change = clone_change(name, reason, is_on, shared, elsewhere, local or {}, labels, lang)
     if not _ask(change) or change.turn_on is None:
         return
-    # Clones uninstalled since are dropped: nothing could sync them.
-    installed = {clone.addon_id for clone in installed_clones()}
+    # Clones uninstalled since are dropped: nothing could sync them. One the
+    # window showed stays: an update takes its folder away for a moment.
+    installed = {clone.addon_id for clone in installed_clones()} | set(listed)
     ids = set(shared_clone_ids(fresh_addon())) & installed
     if change.turn_on:
         ids.add(addon_id)
@@ -244,6 +247,7 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
 
     labels: Dict[str, SettingLabels]
     clone_labels: Dict[str, SettingLabels] = {}
+    _listed_clones: List[str] = []
     _filled = False
     _reachable = True
     _switching = False
@@ -310,6 +314,7 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         rows = group_rows(active_groups(addon), devices, this_box, self.labels, lang)
         rows += clone_rows(clones, {c.addon_id: availability(c.addon_id, version) for c in clones},
                            shared_clone_ids(addon), devices, this_box, lang)
+        self._listed_clones = [c.addon_id for c in clones]
         items = []
         for row in rows:
             item = xbmcgui.ListItem(row.name)
@@ -339,7 +344,8 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
             self._set_switching(True)
         try:
             if is_clone_id(name):
-                change_clone(name, item.getLabel(), self.clone_labels, on_switch=busy)
+                change_clone(name, item.getLabel(), self.clone_labels, on_switch=busy,
+                             listed=self._listed_clones)
             else:
                 change_group(name, self.labels, on_switch=busy)
         finally:

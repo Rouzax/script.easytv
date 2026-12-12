@@ -271,7 +271,7 @@ If you're using [multi-instance sync](multi-instance-sync.md), these are the mos
 **Symptoms:** You changed a clone's settings on one device, but the clone with the same name on another device keeps its own values.
 
 **Solutions:**
-1. Open **Shared settings...** on both devices and check that the clone is listed and **On** on each of them. A clone made with a different name is a different clone.
+1. Open **Shared settings...** on both devices and check that the clone is listed and **On** on each of them. A clone made with a different name is a different clone. A clone made with an older EasyTV whose name ended in a dot, such as "Kids.", can't be shared and is not listed: remove it and make it again.
 2. If the clone shows **Update first**, open it and choose **Update**. If it shows **Disabled**, enable it under **Add-ons → My add-ons**.
 3. Close the clone's settings screen: a change is sent after the screen closes.
 4. Check that the setting can be shared: see [Sharing a Clone's Settings](multi-instance-sync.md#sharing-a-clones-settings).

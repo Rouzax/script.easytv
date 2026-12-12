@@ -324,9 +324,11 @@ class SharedSettings:
                     log.warning("Setting groups not updated yet, trying again later",
                                 event="settings_sync.check_error", error=str(e))
             # Only when the switch changed: a paused clone must not cost a
-            # run on every save of the main add-on's settings.
+            # run on every save of the main add-on's settings. Not before the
+            # first background check (None): saves during the service start
+            # would sync the clones before the main add-on caught up.
             clone_ids = shared_clone_ids(addon)
-            if clone_ids != self._handled_clones:
+            if self._handled_clones is not None and clone_ids != self._handled_clones:
                 self._sync_clones(clone_ids)
             return self._main.take_applied()
 
@@ -425,11 +427,25 @@ class SharedSettings:
             log.info("Settings sync check works again", event="settings_sync.check_recovered",
                      addon_id=cid)
 
-    def _clone_failed(self, cid: str, target: SettingsTarget, error: Exception) -> None:
-        # What was applied before the failure is still news to the service.
+    def _pause(self, cid: str, reason: str, listed: Dict[str, str]) -> None:
+        """A clone that cannot be synced now: its state is kept."""
+        self._active_clones.discard(cid)
+        if self._clone_paused.get(cid) != reason:
+            self._clone_paused[cid] = reason
+            log.info("Shared clone paused", event="settings_sync.clone_paused",
+                     addon_id=cid, reason=reason)
+        # A clone that is gone is off this device's list for good.
+        if reason != MISSING:
+            listed[cid] = self._clone_names.get(cid, cid)
+
+    def _clone_applied_keep(self, cid: str, target: SettingsTarget) -> None:
+        # What was applied before a failure is still news to the service.
         applied = target.take_applied()
         if applied:
             self._clone_applied.setdefault(cid, set()).update(applied)
+
+    def _clone_failed(self, cid: str, target: SettingsTarget, error: Exception) -> None:
+        self._clone_applied_keep(cid, target)
         if cid not in self._clone_failing:
             self._clone_failing.add(cid)
             log.warning("Settings sync failed for a clone", event="settings_sync.clone_error",
@@ -461,14 +477,7 @@ class SharedSettings:
                 cid, self._clone_target(cid))
             reason = self._availability(cid)
             if reason != READY:
-                self._active_clones.discard(cid)
-                if self._clone_paused.get(cid) != reason:
-                    self._clone_paused[cid] = reason
-                    log.info("Shared clone paused", event="settings_sync.clone_paused",
-                             addon_id=cid, reason=reason)
-                # A clone that is gone is off this device's list for good.
-                if reason != MISSING:
-                    listed[cid] = self._clone_names.get(cid, cid)
+                self._pause(cid, reason, listed)
                 continue
             self._clone_paused.pop(cid, None)
             # A clone that joins first writes every setting on its own.
@@ -490,6 +499,13 @@ class SharedSettings:
                 self._clone_works(cid)
                 self._active_clones.add(cid)
             except Exception as e:
+                reason = self._availability(cid)
+                if reason != READY:
+                    # An update or a disable in the middle of the run: the
+                    # same pause as when it starts that way, not an error.
+                    self._clone_applied_keep(cid, target)
+                    self._pause(cid, reason, listed)
+                    continue
                 self._clone_failed(cid, target, e)
                 if cid in (self._listed_clones or {}):
                     listed[cid] = self._clone_names.get(cid, cid)

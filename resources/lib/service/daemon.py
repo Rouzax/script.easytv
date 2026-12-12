@@ -1364,9 +1364,17 @@ class ServiceDaemon:
             name = lang(GROUP_NAME_IDS[group])
             path = self._addon.getAddonInfo('path')
         else:
-            clone = xbmcaddon.Addon(group)
-            name = clean_name(clone.getAddonInfo('name'), group)
-            path = clone.getAddonInfo('path')
+            try:
+                clone = xbmcaddon.Addon(group)
+                name = clean_name(clone.getAddonInfo('name'), group)
+                path = clone.getAddonInfo('path')
+            except Exception as e:
+                # Disabled or removed since its settings changed: the sync
+                # itself went through, only the notice is lost.
+                self._log.debug("Clone notification not shown",
+                                event="settings_sync.notify_error", addon_id=group,
+                                error=str(e))
+                return
         xbmcgui.Dialog().notification(
             'EasyTV', lang(32817) % (name, count), os.path.join(path, 'icon.png'),
             NOTIFICATION_DURATION_MS)

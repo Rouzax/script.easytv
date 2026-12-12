@@ -21,13 +21,15 @@ Logging:
 from __future__ import annotations
 
 import os
+import re
 import xml.etree.ElementTree as ET
 from typing import List, NamedTuple, Optional
 
 import xbmcaddon
 import xbmcvfs
 
-from resources.lib.data.settings_sync import is_clone_id
+from resources.lib.data.settings_sync import MAX_ADDON_ID_CHARS, is_clone_id
+from resources.lib.utils import sanitize_filename
 
 READY = 'ready'
 OTHER_VERSION = 'other_version'
@@ -35,12 +37,28 @@ DISABLED = 'disabled'
 MISSING = 'missing'
 
 MAX_NAME_CHARS = 64
+_ID_PREFIX = 'script.easytv.'
 
 
 class Clone(NamedTuple):
     addon_id: str
     name: str
     version: str
+
+
+def clone_suffix(name: str) -> str:
+    """
+    The part of a new clone's add-on id after ``script.easytv.``.
+
+    Always a valid clone id (``is_clone_id``): runs of dots become one and
+    dots at either end go, since the ids have to match on every device and
+    an id the sync refuses would leave the clone out of it.
+    """
+    suffix = re.sub(r'\.{2,}', '.', sanitize_filename(name)).strip('.')
+    suffix = suffix[:MAX_ADDON_ID_CHARS - len(_ID_PREFIX)].rstrip('.')
+    if not any(c.isalnum() for c in suffix):
+        return 'clone'
+    return suffix
 
 
 def clean_name(text: str, fallback: str) -> str:

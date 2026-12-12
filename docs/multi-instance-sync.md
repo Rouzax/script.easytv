@@ -197,7 +197,7 @@ If you made the same clone on several devices, for example a "Kids" clone, its s
 - The clone on each device, made with the same name. EasyTV names a clone's add-on after the name you give it, and that add-on name is how the devices recognise it as the same clone.
 - On each device, the clone on the same EasyTV version as the main add-on there. After you update EasyTV, open each clone once and choose **Update**.
 
-**Turning it on:** open **Shared settings...**. Your clones are listed below the groups, each with the other devices that share it. Select one to see what turning it on changes, the same as for a group, and choose **Turn on**. Do this on every device that should match.
+**Turning it on:** open **Shared settings...**. Your clones are listed below the groups, each with the other devices that share it. Select one to see what turning it on changes, the same as for a group, and choose **Turn on**. Do this on every device that should match. In the first minute after Kodi starts, the clone joins at EasyTV's first check of the shared settings, within about a minute, instead of at once.
 
 - **Other devices already share the clone:** this clone takes their values, and a notification names the clone and how many settings changed.
 - **No other device shares it:** this clone's settings become the shared ones for every device that has a clone with the same name.

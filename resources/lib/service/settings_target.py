@@ -225,7 +225,7 @@ class SettingsTarget:
             self.held = True
             return False
         log.warning("Settings were lost, taking the shared values",
-                    event="settings_sync.settings_lost", addon_id=self.addon_id)
+                    event="settings_sync.settings_lost", **self._log_ids)
         self._unmarked_looks = 0
         self.state = SyncState(epoch=self.state.epoch,
                                last_applied_rev=self.state.last_applied_rev, lost=True)
@@ -470,7 +470,7 @@ class SettingsTarget:
         if self._busy():
             self.state.deferred.setdefault(key, 0)
             log.debug("Shared setting apply put off", event="settings_sync.apply_deferred",
-                      key=key, rev=rev)
+                      key=key, rev=rev, **self._log_ids)
             return False
         self.applying.add(key)
         self._mark_applying()
@@ -504,10 +504,10 @@ class SettingsTarget:
         self.state.deferred[key] = tries
         if tries >= SETTINGS_DEFERRED_WARN_AFTER:
             log.warning("Shared setting still not stored", event="settings_sync.apply_retry",
-                        key=key, tries=tries)
+                        key=key, tries=tries, **self._log_ids)
         else:
             log.debug("Shared setting not stored yet", event="settings_sync.apply_retry",
-                      key=key, tries=tries)
+                      key=key, tries=tries, **self._log_ids)
         return False
 
     def _send(self, key: str, current: str, if_rev_at_most: Optional[int]) -> Optional[int]:
@@ -564,7 +564,8 @@ class SettingsTarget:
             if rev is not None:
                 self.state.snapshot[key] = {'value': after, 'rev': rev}
                 log.info("Show id moves written to the shared list",
-                         event="settings_sync.id_move", key=key, moves=id_moves, rev=rev)
+                         event="settings_sync.id_move", key=key, moves=id_moves, rev=rev,
+                         **self._log_ids)
         except Exception as e:
             log.debug("Show id moves not written", event="settings_sync.id_move",
-                      key=key, error=str(e))
+                      key=key, error=str(e), **self._log_ids)

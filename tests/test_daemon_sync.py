@@ -1253,3 +1253,12 @@ class TestCloneSyncWiring:
             written = {c.args[0] for c in addon.setSetting.call_args_list}
             assert ('smartplaylist_filter_display' in written) is not clone
             assert 'playlist_file_display' in written
+
+
+def test_clone_notification_that_fails_does_not_raise():
+    from resources.lib.service import daemon as dmod
+    d = _make_daemon()
+    with patch.object(dmod.xbmcaddon, 'Addon', side_effect=RuntimeError('disabled')), \
+            patch.object(dmod.xbmcgui, 'Dialog') as dialog:
+        d._notify_settings_received('script.easytv.kids', 3)
+    dialog.assert_not_called()

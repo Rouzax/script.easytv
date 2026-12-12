@@ -2007,7 +2007,7 @@ msgid "Show the episode list, play a random playlist, or ask"
 msgstr ""
 
 msgctxt "#32912"
-msgid "All of this copy's settings, except playlist files, its icon and debug logging"
+msgid "All of this copy's settings, except playlist files, whether to ask for a playlist, its icon and debug logging"
 msgstr ""
 
 msgctxt "#32913"
