@@ -59,6 +59,7 @@ import xbmcgui
 import xbmcvfs
 
 from resources.lib.constants import ADDON_ENABLE_DELAY_MS
+from resources.lib.data.clones import clone_suffix
 from resources.lib.ui.dialogs import show_confirm
 
 # Import shared utilities
@@ -160,15 +161,12 @@ def Main():
     if not clone_name:
         clone_name = 'Clone'
 
-    sanitized_suffix = sanitize_filename(clone_name)
-    
-    # Safeguard: if sanitization results in empty or non-alphanumeric string, use fallback
-    # This handles edge cases like "!!!" (all special chars) or "..." (all dots)
-    if not sanitized_suffix or not any(c.isalnum() for c in sanitized_suffix):
-        sanitized_suffix = 'clone'
-        log.warning("Clone name sanitized to invalid, using fallback", 
-                   event="clone.name_fallback", original=clone_name)
-    
+    sanitized_suffix = clone_suffix(clone_name)
+    # A name with no letter or digit, like "!!!" or "...", gets the fallback.
+    if not any(c.isalnum() for c in sanitize_filename(clone_name)):
+        log.warning("Clone name sanitized to invalid, using fallback",
+                    event="clone.name_fallback", original=clone_name)
+
     san_name = 'script.easytv.' + sanitized_suffix
     new_path = os.path.join(addon_path, san_name)
     

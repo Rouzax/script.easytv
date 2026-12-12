@@ -34,12 +34,12 @@ def test_round_trip_per_database_name(path):
                      last_applied_rev=3, pending={'include_positioned_specials': 2},
                      deferred={'random_order_shows': 1}, unreconciled=True)
     b = st.SyncState(epoch='e2')
-    assert st.save_sync_state(path, 'a', a)
-    assert st.save_sync_state(path, 'b', b)
+    assert st.save_sync_state(path, 'a', a, {})
+    assert st.save_sync_state(path, 'b', b, {})
     assert st.load_sync_state(path, 'a') == a
     assert st.load_sync_state(path, 'b') == b
     a.last_applied_rev = 4
-    assert st.save_sync_state(path, 'a', a)
+    assert st.save_sync_state(path, 'a', a, {})
     assert st.load_sync_state(path, 'b') == b
     assert isinstance(st.load_sync_state(path, 'a').joined, set)
 
@@ -53,7 +53,7 @@ def test_bad_fields_fall_back_to_defaults(path):
 
 
 def test_save_is_atomic(path):
-    assert st.save_sync_state(path, 'db', st.SyncState(epoch='old'))
+    assert st.save_sync_state(path, 'db', st.SyncState(epoch='old'), {})
     with open(path) as fh:
         before = fh.read()
     calls = []
@@ -63,12 +63,12 @@ def test_save_is_atomic(path):
         calls.append((src, dst))
         return real_replace(src, dst)
     with patch.object(st.os, "replace", side_effect=replace):
-        assert st.save_sync_state(path, 'db', st.SyncState(epoch='new'))
+        assert st.save_sync_state(path, 'db', st.SyncState(epoch='new'), {})
     assert calls and os.path.dirname(calls[0][0]) == os.path.dirname(path)
     assert calls[0][1] == path
 
     with patch.object(st.os, "replace", side_effect=OSError("disk full")):
-        assert st.save_sync_state(path, 'db', st.SyncState(epoch='newer')) is False
+        assert st.save_sync_state(path, 'db', st.SyncState(epoch='newer'), {}) is False
     with open(path) as fh:
         assert json.load(fh)["databases"]["db"]["epoch"] == "new"
     assert before != ""
@@ -82,7 +82,7 @@ def test_box_id_is_stable_for_same_fingerprint(path):
 
 
 def test_box_id_keeps_database_state(path):
-    st.save_sync_state(path, 'db', st.SyncState(epoch='e'))
+    st.save_sync_state(path, 'db', st.SyncState(epoch='e'), {})
     st.box_id(path, 'Living|00:11:22:33:44:AA')
     assert st.load_sync_state(path, 'db').epoch == 'e'
 
@@ -166,3 +166,45 @@ def test_fingerprint_with_the_mac_known():
         return 'Living' if label == 'System.FriendlyName' else '00:11:22:33:44:AA'
     with patch.object(st.xbmc, "getInfoLabel", side_effect=info):
         assert st.host_fingerprint() == 'Living|00:11:22:33:44:AA'
+
+
+def test_clone_states_round_trip(path):
+    main = st.SyncState(epoch='e1', joined={'tracking'}, marked=True)
+    kids = st.SyncState(epoch='e1', joined={'clone'}, last_applied_rev=7, marked=True,
+                        lost=True, snapshot={'theme': {'value': '2', 'rev': 7}})
+    assert st.save_sync_state(path, 'db', main, {'script.easytv.kids': kids})
+    assert st.load_sync_state(path, 'db') == main
+    assert st.load_clone_states(path, 'db') == {'script.easytv.kids': kids}
+    assert st.load_clone_states(path, 'other') == {}
+
+
+def test_bad_clone_entries_are_dropped_or_fresh(path):
+    with open(path, "w") as fh:
+        json.dump({"version": 1, "databases": {"db": {"epoch": "e", "clones": {
+            "script.easytv.ok": {"epoch": 5, "marked": "yes"},
+            "script.easytv/../x": {"epoch": "e"},
+            "script.easytv.A": {"epoch": "e"}}}}}, fh)
+    assert st.load_clone_states(path, 'db') == {'script.easytv.ok': st.SyncState()}
+    with open(path, "w") as fh:
+        json.dump({"version": 1, "databases": {"db": {"clones": []}}}, fh)
+    assert st.load_clone_states(path, 'db') == {}
+
+
+def test_state_file_without_clones_loads(path):
+    with open(path, "w") as fh:
+        json.dump({"version": 1, "databases": {"db": {"epoch": "e", "joined": ["tracking"]}}}, fh)
+    assert st.load_sync_state(path, 'db').joined == {'tracking'}
+    assert st.load_sync_state(path, 'db').marked is False
+    assert st.load_clone_states(path, 'db') == {}
+
+
+def test_equal_state_is_not_written_again(path):
+    state = st.SyncState(epoch='e1', joined={'tracking'})
+    assert st.save_sync_state(path, 'db', state, {})
+    with patch.object(st, '_write') as write:
+        assert st.save_sync_state(path, 'db', state, {})
+    write.assert_not_called()
+    state.last_applied_rev = 2
+    with patch.object(st, '_write', return_value=True) as write:
+        assert st.save_sync_state(path, 'db', state, {})
+    write.assert_called_once()

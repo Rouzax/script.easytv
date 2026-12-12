@@ -49,6 +49,8 @@ Scan the QR code with your phone's camera to open the manual there, or type the 
 | **Play random playlist** | Starts playing a [Random Playlist](random-playlist-mode.md) immediately |
 | **Ask me** | Shows a dialog: "Show me" (browse) or "Start playlist" (random) |
 
+> **Multi-instance sync users:** This setting is shared between devices if **When I open EasyTV** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share).
+
 ### Guided Questions
 
 > **Multi-instance sync users:** These settings are shared between devices if **Guided questions** is on in [Shared settings](multi-instance-sync.md#choose-what-else-to-share).
@@ -419,7 +421,7 @@ See [Advanced Features](auto-generated-playlists.md) for details.
 | Setting | Options | Default | Description |
 |---------|---------|---------|-------------|
 | **Enable multi-instance sync** | On / Off | Off | Share watch progress across multiple Kodi devices via shared MySQL/MariaDB |
-| **Shared settings...** | (button) | (none) | Choose which groups of settings this device shares with your other devices. See [Shared Settings](multi-instance-sync.md#shared-settings) |
+| **Shared settings...** | (button) | (none) | Choose which groups of settings, and which clones, this device shares with your other devices. See [Shared Settings](multi-instance-sync.md#shared-settings) |
 | **Clear sync data...** | (button) | (none) | Delete all shared sync data and reset revision counter |
 
 **Visibility:** "Shared settings..." and "Clear sync data..." only appear when "Enable multi-instance sync" is On.

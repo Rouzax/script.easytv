@@ -29,7 +29,18 @@ from __future__ import annotations
 
 import ast
 import json
-from typing import TYPE_CHECKING, Any, Callable, Dict, FrozenSet, List, Optional, Tuple
+import re
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Dict,
+    FrozenSet,
+    Iterable,
+    List,
+    Optional,
+    Tuple,
+)
 
 if TYPE_CHECKING:
     import xbmcaddon
@@ -40,6 +51,7 @@ FILTER = 'filter'
 PLAYLIST = 'playlist'
 PROMPTS = 'prompts'
 GUIDED = 'guided'
+LAUNCH = 'launch'
 
 GROUPS: Dict[str, Tuple[str, ...]] = {
     # The settings that decide which episode a box writes as next for a show:
@@ -62,6 +74,10 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
              'guided_depth_mode', 'guided_preset_ignore_genres', 'guided_preset_genres',
              'guided_preset_length', 'guided_preset_recency_years', 'guided_preset_rating',
              'guided_preset_depth', 'guided_remember_answers', 'guided_show_counts'),
+    # Its own group rather than part of LOOK: a device that already shares
+    # LOOK has no stored value for a key added to it, so its own choice
+    # would go out as if the user had just made it.
+    LAUNCH: ('primary_function',),
 }
 
 # The hidden setting that says whether this device shares an optional group.
@@ -76,13 +92,15 @@ GROUP_NAME_IDS: Dict[str, int] = {
     PLAYLIST: 32825,
     PROMPTS: 32826,
     GUIDED: 32827,
+    LAUNCH: 32500,
 }
 
-# Settings that belong to one device: file paths differ per device, launch
-# behaviour, logging and playlist export are chosen per device. Every setting
+# Settings that belong to one device: file paths differ per device; startup,
+# logging and playlist export are chosen per device; the sync markers say
+# what this device shares. Every setting
 # is either here or in one group; tests/test_synced_settings.py checks it.
 NEVER_SYNCED: FrozenSet[str] = frozenset({
-    'primary_function', 'startup', 'logging', 'multi_instance_sync',
+    'startup', 'logging', 'multi_instance_sync', 'sync_joined', 'shared_clones',
     'playlist_export_episodes', 'playlist_export_tvshows',
     'smartplaylist_filter_enabled', 'playlist_source', 'playlist_file',
     'user_playlist_path', 'movie_playlist_file', 'movie_user_playlist_path',
@@ -94,6 +112,7 @@ GENRE_LIST_KEYS = frozenset({'guided_preset_genres', 'guided_preset_ignore_genre
 
 # Lowest and highest value of every synced number, as settings.xml allows.
 _INT_RANGES: Dict[str, Tuple[int, int]] = {
+    'primary_function': (0, 2),
     'theme': (0, 3),
     'view_style': (0, 4),
     'sort_by': (0, 6),
@@ -127,6 +146,28 @@ _INT_RANGES: Dict[str, Tuple[int, int]] = {
 }
 
 SYNCED_IDS: FrozenSet[str] = frozenset(k for keys in GROUPS.values() for k in keys)
+
+# The group settings a clone has (settings_clone.xml), in GROUPS order; a
+# shared clone shares all of them. tests/test_synced_settings.py checks the
+# list against the file.
+_MAIN_ONLY = frozenset({
+    'nextprompt', 'promptduration', 'promptdefaultaction', 'nextprompt_in_playlist',
+    'previous_episode_check', 'notify', 'include_positioned_specials',
+})
+CLONE_KEYS: Tuple[str, ...] = tuple(
+    k for keys in GROUPS.values() for k in keys if k not in _MAIN_ONLY)
+
+# Hidden main add-on setting: JSON list of the clone ids this device shares,
+# written only by the Shared settings window.
+SETTING_SHARED_CLONES = 'shared_clones'
+# Hidden setting in both settings files, true once a join was applied: a
+# known add-on whose marker is gone lost its settings.
+SETTING_SYNC_JOINED = 'sync_joined'
+
+_CLONE_ID = re.compile(r'script\.easytv\.[a-z0-9_.()-]+')
+# The shared database's addon_id column; a longer id would be cut and could
+# match another clone.
+MAX_ADDON_ID_CHARS = 100
 _BOOL_KEYS = SYNCED_IDS - SHOW_DICT_KEYS - GENRE_LIST_KEYS - frozenset(_INT_RANGES)
 
 MAX_VALUE_CHARS = 2_000_000
@@ -175,6 +216,13 @@ def _checked_show_dict(raw: str) -> Optional[Dict[str, str]]:
         # Broad on purpose: literal_eval raises MemoryError and
         # RecursionError on pathological input.
         return None
+    if isinstance(parsed, list) and len(parsed) <= MAX_SHOW_ENTRIES:
+        # Bare ids: a clone last saved before 1.2.3. Nothing converts a
+        # clone's lists, and refusing one would let another device's list
+        # replace it.
+        if not all(_show_id(key) is not None for key in parsed):
+            return None
+        parsed = {key: '' for key in parsed}
     if not isinstance(parsed, dict) or len(parsed) > MAX_SHOW_ENTRIES:
         return None
     shows: Dict[str, str] = {}
@@ -230,6 +278,31 @@ def validate_value(setting_id: str, raw: Any) -> Optional[str]:
     if setting_id in _INT_RANGES:
         return _checked_int(raw, *_INT_RANGES[setting_id])
     return None
+
+
+def is_clone_id(addon_id: Any) -> bool:
+    """Whether the text can be a clone's add-on id, safe to use as a folder name."""
+    # fullmatch: match with '$' accepts a trailing newline. A trailing dot
+    # is dropped by Windows, which would make it another clone's folder.
+    return (isinstance(addon_id, str) and len(addon_id) <= MAX_ADDON_ID_CHARS
+            and _CLONE_ID.fullmatch(addon_id) is not None
+            and '..' not in addon_id and not addon_id.endswith('.'))
+
+
+def shared_clone_ids(addon: xbmcaddon.Addon) -> List[str]:
+    """The clones this device shares: sorted, unique, only valid ids."""
+    try:
+        parsed = json.loads(addon.getSetting(SETTING_SHARED_CLONES))
+    except (ValueError, RecursionError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return sorted({addon_id for addon_id in parsed if is_clone_id(addon_id)})
+
+
+def shared_clones_value(ids: Iterable[str]) -> str:
+    """The stored form of a list of shared clone ids."""
+    return json.dumps(sorted({addon_id for addon_id in ids if is_clone_id(addon_id)}))
 
 
 def active_groups(addon: xbmcaddon.Addon) -> List[str]:

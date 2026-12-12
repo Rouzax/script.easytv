@@ -49,6 +49,8 @@ Each clone has its own:
 - Random playlist configuration
 - All playback settings
 
+With [multi-instance sync](multi-instance-sync.md), the settings of a clone can be kept the same as those of the clone with the same name on your other devices. See [Sharing a Clone's Settings](multi-instance-sync.md#sharing-a-clones-settings).
+
 The show filter and random-order shows list are each clone's own. They are configured in the clone's settings and do not inherit from the main addon or from other clones. A clone's show filter controls which shows the clone includes; its random-order shows list controls which of those shows use random episode selection. Both must be configured separately in the clone's own settings.
 
 A clone keeps a random-order show's episode until you watch it, like the main addon. If the main addon also has the show in random order, the clone shows the same episode as the main addon. Otherwise the clone picks its own episode and saves it in `random_picks.json` in the clone's own add-on data folder, so the same episode is still waiting after you close the clone or restart Kodi.
@@ -82,7 +84,7 @@ Clones share:
 Clones do NOT:
 
 - Affect each other's settings or the main addon's settings
-- Participate in [multi-instance sync](multi-instance-sync.md). Clones use the main addon's local data only.
+- Track episodes of their own. A clone uses the next episodes the main add-on's background service tracks, also with [multi-instance sync](multi-instance-sync.md). Its settings can be shared with your other devices, but its episode data is the main add-on's.
 - Run their own background service. The main EasyTV addon handles all background work for every clone.
 
 ### Clone Random-Order Limitations
@@ -162,7 +164,7 @@ For advanced setups, you can use the main EasyTV addon purely as a background se
 ## Related Pages
 
 - **[Settings Reference](settings-reference.md):** All EasyTV settings
-- **[Multi-Instance Sync](multi-instance-sync.md):** Why clones don't participate in sync
+- **[Multi-Instance Sync](multi-instance-sync.md):** Sharing a clone's settings between your devices
 - **[Auto-Created Smart Playlists](auto-generated-playlists.md):** Apply show filter to smart playlists for the Power User Pattern
 - **[Smart Playlist Integration](smart-playlist-integration.md):** Filter strategies that pair with clones
 - **[Menu Icons](menu-icons.md):** Matching home-menu icons for each clone

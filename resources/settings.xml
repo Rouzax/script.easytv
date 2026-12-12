@@ -18,7 +18,7 @@
 			</group>
 
 			<group id="launch" label="32551">
-				<setting id="primary_function" type="integer" label="32500" help="32400">
+				<setting id="primary_function" type="integer" label="32500" help="32909">
 					<level>0</level>
 					<default>2</default>
 					<constraints>
@@ -1024,6 +1024,28 @@
 				</setting>
 
 				<setting id="sync_group_guided" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<setting id="sync_group_launch" type="boolean" visible="false">
+					<level>4</level>
+					<default>false</default>
+					<control type="toggle" />
+				</setting>
+
+				<!-- JSON list of the clone ids this device shares; changed in the
+				     Shared settings window only. -->
+				<setting id="shared_clones" type="string" visible="false">
+					<level>4</level>
+					<default>[]</default>
+					<control type="edit" format="string" />
+				</setting>
+
+				<!-- True once settings sync applied a join here; gone means the
+				     settings were lost, so they must not be sent as edits. -->
+				<setting id="sync_joined" type="boolean" visible="false">
 					<level>4</level>
 					<default>false</default>
 					<control type="toggle" />

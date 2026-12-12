@@ -1,4 +1,5 @@
 """Tests for SharedSettings: join, receive, apply, send (sync step 4)."""
+import contextlib
 import json
 import sys
 from unittest.mock import MagicMock, patch
@@ -8,9 +9,19 @@ import pytest
 from resources.lib.constants import PROP_SYNC_APPLYING
 from resources.lib.data.settings_sync import GROUPS
 from resources.lib.data.shared_db import Device
+from resources.lib.service import settings_target
 from resources.lib.service import shared_settings as mod
 from resources.lib.service.shared_settings import ADDON_ID, SharedSettings
-from resources.lib.service.sync_state import load_sync_state
+from resources.lib.service.sync_state import load_clone_states, load_sync_state
+
+
+@contextlib.contextmanager
+def _logs():
+    """One mock for the logs of SharedSettings and of its per-add-on targets."""
+    log = MagicMock()
+    with patch.object(mod, 'log', log), patch.object(settings_target, 'log', log):
+        yield log
+
 
 RO = 'random_order_shows'
 PS = 'include_positioned_specials'
@@ -30,6 +41,8 @@ class FakeDB:
         # Another device that shares every group, unless a test says otherwise.
         self.box_groups = {}
         self.other_groups = list(GROUPS)
+        self.box_clones = {}
+        self.other_clones = {}
         self.calls = []
         self.database_name = 'easytv_db'
 
@@ -58,10 +71,10 @@ class FakeDB:
         return {k: v for (a, k), v in self.rows.items()
                 if a == addon_id and k in setting_ids and v[1] > since_rev}
 
-    def put(self, key, value):
+    def put(self, key, value, addon_id=ADDON_ID):
         """Another box writes a row."""
         self.rev += 1
-        self.rows[(ADDON_ID, key)] = (value, self.rev)
+        self.rows[(addon_id, key)] = (value, self.rev)
         return self.rev
 
     def write_setting(self, addon_id, setting_id, value, box_id, if_rev_at_most=None):
@@ -93,10 +106,17 @@ class FakeDB:
         self._check()
         self.box_groups[box_id] = list(groups)
 
+    def set_box_clones(self, box_id, clones):
+        self._check()
+        self.box_clones[box_id] = dict(clones)
+
     def get_devices(self):
         self._check()
-        return [Device(b, 'Box', frozenset(g)) for b, g in
-                {**self.box_groups, 'other': self.other_groups}.items()]
+        boxes = set(self.box_groups) | set(self.box_clones) | {'other'}
+        groups = {**self.box_groups, 'other': self.other_groups}
+        clones = {**self.box_clones, 'other': self.other_clones}
+        return [Device(b, 'Box', frozenset(groups.get(b, ())), clones.get(b, {}))
+                for b in sorted(boxes)]
 
 
 class Store:
@@ -107,15 +127,32 @@ class Store:
         self.values.update(values)
         self.drop = False
         self.sets = []
+        # Keys whose setSetting raises, and what runs after each write.
+        self.raise_on = set()
+        self.on_set = None
+        self.on_get = None
+        self.broken = False
 
     def factory(self):
         addon = MagicMock()
-        addon.getSetting.side_effect = lambda k: self.values.get(k, '')
+
+        def get_setting(k):
+            if self.broken:
+                raise RuntimeError('settings unreadable')
+            if self.on_get:
+                self.on_get()
+            return self.values.get(k, '')
+        addon.getSetting.side_effect = get_setting
+        addon.getAddonInfo.side_effect = lambda k: self.values.get(k, '')
 
         def set_setting(k, v):
+            if k in self.raise_on:
+                raise RuntimeError('write failed')
             self.sets.append((k, v))
             if not self.drop:
                 self.values[k] = v
+            if self.on_set:
+                self.on_set()
         addon.setSetting.side_effect = set_setting
         return addon
 
@@ -141,11 +178,46 @@ class Box:
                 original(k, v)
             addon.setSetting.side_effect = set_and_record
             return addon
+        # Clone id -> its settings, availability and settings.xml time.
+        self.clones = {}
+        self.avail = {}
+        self.mtimes = {}
+        self.heartbeats = []
         self.sync = SharedSettings(
             db, self.path, '',
             is_playing=lambda: self.flags['playing'],
             settings_ui_open=lambda: self.flags['ui'],
-            addon_factory=factory, window=self.window, notify=self.notify)
+            addon_factory=factory, window=self.window, notify=self.notify,
+            clone_factory=self._clone_addon,
+            availability=lambda cid: self.avail.get(cid, 'missing'),
+            settings_mtime=lambda cid: self.mtimes.get(cid, 0),
+            heartbeat=lambda: self.heartbeats.append(1))
+
+    def _clone_addon(self, cid):
+        if cid not in self.clones:
+            raise RuntimeError('Unknown addon id')
+        return self.clones[cid].factory()
+
+    def add_clone(self, cid, **values):
+        """Install a clone here (not shared yet)."""
+        store = Store(**{RO: "{}", 'theme': '0', **values})
+        store.values.pop(PS)
+        store.values.setdefault('name', cid)
+        # Kodi rewrites settings.xml on every setSetting.
+        store.on_set = lambda: self.mtimes.__setitem__(cid, self.mtimes[cid] + 1)
+        self.clones[cid] = store
+        self.avail[cid] = 'ready'
+        self.mtimes[cid] = 1
+        return store
+
+    def share(self, *ids):
+        """The Shared settings window saves the switch."""
+        self.store.values['shared_clones'] = json.dumps(sorted(ids))
+
+    def edit_clone(self, cid, key, value):
+        """The user saves the clone's settings screen."""
+        self.clones[cid].values[key] = value
+        self.mtimes[cid] += 1
 
     def _marker(self):
         calls = [c for c in self.window.setProperty.call_args_list
@@ -159,6 +231,9 @@ class Box:
     @property
     def state(self):
         return load_sync_state(self.path, 'easytv_db')
+
+    def clone_state(self, cid):
+        return load_clone_states(self.path, 'easytv_db').get(cid)
 
 
 def d(*ids):
@@ -220,7 +295,7 @@ def test_registered_box_with_other_fingerprint_regenerates(db, tmp_path):
     first = next(iter(db.boxes))
     db.boxes[first] = 'Another box|00:11:22:33:44:FF'
     box2 = Box(db, tmp_path)
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box2.start()
     assert len(db.boxes) == 2
     assert any(c.kwargs.get('event') == 'settings_sync.box_conflict'
@@ -243,7 +318,7 @@ def test_start_before_the_network_is_ready_keeps_box_id(db, tmp_path):
     box.start()
     slow = Box(db, tmp_path)
     slow.fp = 'Box a|'
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         slow.start()
     assert db.boxes == {box.sync._box_id: 'Box a|00:11:22:33:44:61'}
     assert slow.sync._box_id == box.sync._box_id
@@ -260,7 +335,7 @@ def test_identity_checked_in_a_later_check_once_the_mac_is_known(db, tmp_path):
     copy.start()
     assert copy.sync._box_id == first.sync._box_id
     with patch.object(mod, 'host_fingerprint', return_value='Box b|00:11:22:33:44:62') as fp, \
-            patch.object(mod, 'log'):
+            _logs():
         copy.sync.check()
         copy.sync.check()
     assert copy.sync._box_id != first.sync._box_id
@@ -297,10 +372,10 @@ def test_receive_applies_rows_newer_than_cursor(db, tmp_path):
 def test_invalid_row_logged_once_per_rev(db, tmp_path):
     box = _joined(db, tmp_path)
     db.put(PS, 'yes')
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box.sync.check()
         # The same row read again (cursor moved back) is not logged again.
-        box.sync._state.last_applied_rev = 0
+        box.sync._main.state.last_applied_rev = 0
         box.sync.check()
         db.put(PS, 'maybe')
         box.sync.check()
@@ -325,7 +400,7 @@ def test_readback_mismatch_defers_and_keeps_snapshot(db, tmp_path):
     before = box.state.snapshot[PS]
     db.put(PS, 'true')
     box.store.drop = True
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         for _ in range(5):
             box.sync.check()
     assert box.state.snapshot[PS]['value'] == 'false'
@@ -392,7 +467,7 @@ def test_waiting_value_replaced_by_a_refused_one_stops_waiting(db, tmp_path):
 def test_deferred_key_dropped_when_row_not_newer(db, tmp_path):
     box = _joined(db, tmp_path)
     sets_before = len(box.store.sets)
-    box.sync._state.deferred[PS] = 1
+    box.sync._main.state.deferred[PS] = 1
     assert box.sync.check() == []
     assert box.state.deferred == {}
     assert len(box.store.sets) == sets_before
@@ -443,7 +518,7 @@ def test_unchanged_values_are_not_sent(db, tmp_path):
 def test_marked_keys_are_not_sent(db, tmp_path):
     box = _joined(db, tmp_path)
     box.store.values[PS] = 'true'
-    box.sync._applying = {PS}
+    box.sync._main.applying = {PS}
     box.sync.on_local_change()
     assert db.writes == []
 
@@ -515,7 +590,7 @@ def test_edits_are_kept_without_a_send_while_the_database_is_unavailable(db, tmp
     edits = _edit_four_keys(box)
     db.fail = True
     db.calls.clear()
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box.sync.on_local_change()
     assert db.calls == []
     assert set(box.state.pending) == set(edits)
@@ -538,7 +613,7 @@ def test_pending_sent_conditionally_and_newer_peer_wins(db, tmp_path):
     box.sync.on_local_change()
     db.fail = False
     db.put(PS, 'false')  # a peer saved after this box lost its connection
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         box.sync.check()
     assert any(c.kwargs.get('event') == 'settings_sync.pending_lost'
                for c in log.info.call_args_list + log.warning.call_args_list)
@@ -582,7 +657,7 @@ def test_edit_made_while_database_down_at_start_is_sent_when_it_answers(db, tmp_
     box = _joined(db, tmp_path)
     db.fail = True
     again = _restarted(db, tmp_path, box)
-    with patch.object(mod, 'log'):
+    with _logs():
         again.start()
         again.store.values[PS] = 'true'
         again.sync.on_local_change()
@@ -622,7 +697,7 @@ def test_local_write_updates_snapshot_only(db, tmp_path):
     box = _joined(db, tmp_path, **{RO: d(5, 7)})
     box.sync.local_write(RO, d(7), {})
     box.store.values[RO] = d(7)
-    assert box.sync._state.snapshot[RO]['value'] == d(7)
+    assert box.sync._main.state.snapshot[RO]['value'] == d(7)
     box.sync.on_local_change()
     assert db.writes == []
     assert db.rows[(ADDON_ID, RO)][0] == d(5, 7)
@@ -634,7 +709,7 @@ def test_id_move_written_back_when_shared_row_unchanged(db, tmp_path):
     box.sync.local_write(RO, moved, {'5': '9'})
     assert db.rows[(ADDON_ID, RO)][0] == moved
     rev = db.rows[(ADDON_ID, RO)][1]
-    assert box.sync._state.snapshot[RO] == {'value': moved, 'rev': rev}
+    assert box.sync._main.state.snapshot[RO] == {'value': moved, 'rev': rev}
 
 
 def test_id_move_keeps_ids_pruned_only_here(db, tmp_path):
@@ -660,8 +735,8 @@ def test_local_write_never_raises(db, tmp_path):
 
 def test_new_epoch_drops_pending_and_rejoins(db, tmp_path):
     box = _joined(db, tmp_path, **{PS: 'true'})
-    box.sync._state.pending = {RO: 3}
-    box.sync._state.deferred = {RO: 1}
+    box.sync._main.state.pending = {RO: 3}
+    box.sync._main.state.deferred = {RO: 1}
     db.rows.clear()
     db.epoch = 'e2'
     box.sync.check()
@@ -691,16 +766,16 @@ def test_a_counter_that_went_back_joins_again(db, tmp_path):
 def test_start_failure_marks_unreconciled(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.start() is False
     assert box.sync.reconciled is False
-    assert box.sync._state.unreconciled is True
+    assert box.sync._main.state.unreconciled is True
 
 
 def test_first_receive_clears_unreconciled(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         box.start()
     db.fail = False
     box.sync.check()
@@ -711,7 +786,7 @@ def test_first_receive_clears_unreconciled(db, tmp_path):
 def test_check_while_down_reports_nothing_and_keeps_state(db, tmp_path):
     box = _joined(db, tmp_path)
     db.fail = True
-    with patch.object(mod, 'log') as log:
+    with _logs() as log:
         assert box.sync.check() == []
         assert box.sync.check() == []
     assert box.sync.reconciled is True
@@ -760,7 +835,7 @@ def test_unavailable_database_is_not_queried(db, tmp_path):
     box = Box(db, tmp_path)
     db.fail = True
     db.get_settings_meta = MagicMock(side_effect=AssertionError("queried"))
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.start() is False
         assert box.sync.check() == []
 
@@ -768,7 +843,7 @@ def test_unavailable_database_is_not_queried(db, tmp_path):
 def test_start_failure_before_first_contact_writes_no_database_entry(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         box.start()
     with open(box.path) as fh:
         assert json.load(fh).get('databases', {}) == {}
@@ -778,7 +853,7 @@ def test_settings_tables_created_later_let_the_box_reconcile(db, tmp_path):
     db.settings_tables_ready = False
     db.tables_creatable = False
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.start() is False
     assert box.sync.reconciled is False
     db.tables_creatable = True
@@ -859,7 +934,7 @@ def test_applied_keys_are_reported_when_a_later_step_fails(db, tmp_path):
     db.put(RO, d(4))
     box.store.values['sync_group_look'] = 'true'
     with patch.object(db, 'get_devices', side_effect=ConnectionError("gone")), \
-            patch.object(mod, 'log'):
+            _logs():
         assert box.sync.check() == [RO]
     assert box.sync.check() == []
 
@@ -868,7 +943,7 @@ def test_failed_send_is_not_reported_as_connected(db, tmp_path):
     box = _joined(db, tmp_path)
     box.store.values[PS] = 'true'
     with patch.object(db, 'write_setting', side_effect=ConnectionError("gone")), \
-            patch.object(mod, 'log'):
+            _logs():
         box.sync.on_local_change()
     assert box.sync.status()[0] == 'unreachable'
 
@@ -876,7 +951,7 @@ def test_failed_send_is_not_reported_as_connected(db, tmp_path):
 def test_checked_is_the_time_of_the_last_contact(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'), patch.object(mod.time, 'strftime', return_value='21:04'):
+    with _logs(), patch.object(mod.time, 'strftime', return_value='21:04'):
         box.start()
         assert box.sync.checked == ''
         db.fail = False
@@ -909,7 +984,7 @@ def test_stop_takes_the_box_off_the_other_devices_lists(db, tmp_path):
     box.sync.stop()
     assert list(db.box_groups.values()) == [[]]
     db.fail = True
-    with patch.object(mod, 'log'):
+    with _logs():
         box.sync.stop()  # never raises
 
 
@@ -963,8 +1038,8 @@ def test_joining_does_not_hide_changes_of_other_groups(db, tmp_path):
 
 def test_switched_off_group_neither_receives_nor_sends(db, tmp_path):
     box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
-    box.sync._state.pending['theme'] = 1
-    box.sync._state.deferred['sort_by'] = 1
+    box.sync._main.state.pending['theme'] = 1
+    box.sync._main.state.deferred['sort_by'] = 1
     assert _switch(box, False) == []
     st = box.state
     assert st.joined == {'tracking'}
@@ -991,10 +1066,11 @@ def test_switching_on_again_rejoins(db, tmp_path):
 def test_group_switched_while_the_service_was_off(db, tmp_path):
     box = _joined(db, tmp_path, **LOOK)
     db.put('theme', '2')
-    again = Box(db, tmp_path, **LOOK, **LOOK_ON)
+    # The same settings file, so the same sync marker.
+    again = Box(db, tmp_path, **LOOK, **LOOK_ON, sync_joined='true')
     again.start()
     assert again.store.values['theme'] == '2'
-    box = Box(db, tmp_path, **LOOK)
+    box = Box(db, tmp_path, **LOOK, sync_joined='true')
     box.start()
     assert box.state.joined == {'tracking'}
 
@@ -1019,7 +1095,7 @@ def test_edit_right_after_a_join_survives_an_outage(db, tmp_path):
     _switch(box, True)
     db.fail = True
     box.store.values['theme'] = '3'
-    with patch.object(mod, 'log'):
+    with _logs():
         box.sync.on_local_change()
     db.fail = False
     box.sync.check()
@@ -1031,7 +1107,7 @@ def test_invalid_optional_row_is_not_applied(db, tmp_path):
     box = _joined(db, tmp_path, **LOOK, **LOOK_ON)
     db.put('theme', '7')
     db.put('limit_shows', 'yes')
-    with patch.object(mod, 'log'):
+    with _logs():
         assert box.sync.check() == []
     assert (box.store.values['theme'], box.store.values['limit_shows']) == ('0', 'false')
 
@@ -1087,7 +1163,7 @@ def test_switch_on_while_database_is_down_joins_later(db, tmp_path):
     box = _joined(db, tmp_path, **LOOK)
     db.put('theme', '2')
     db.fail = True
-    with patch.object(mod, 'log'):
+    with _logs():
         assert _switch(box, True) == []
     assert box.store.values['theme'] == '0'
     assert box.sync.status()[0] == 'unreachable'
@@ -1140,7 +1216,7 @@ def test_box_is_seen_again_once_a_day(db, tmp_path):
 def test_status_reports_unreachable_before_the_first_contact(db, tmp_path):
     db.fail = True
     box = Box(db, tmp_path)
-    with patch.object(mod, 'log'):
+    with _logs():
         box.start()
         assert box.sync.status() == ('unreachable', 0)
         db.fail = False
@@ -1160,3 +1236,642 @@ def test_no_extra_queries_with_all_groups_off(db, tmp_path):
     db.calls.clear()
     box.sync.check()
     assert db.calls == ['get_settings_meta']
+
+
+# --- clones (sync step 6a) -------------------------------------------------
+
+CL = 'script.easytv.kids'
+CL2 = 'script.easytv.news'
+
+
+def _clone_box(db, tmp_path, name='a', others=True, **clone_values):
+    """A joined box with clone CL installed; another device shares CL if ``others``."""
+    if others:
+        db.other_clones = {CL: 'Kids', CL2: 'News'}
+    box = _joined(db, tmp_path, name=name)
+    box.add_clone(CL, name='Kids', **clone_values)
+    # The service's first background check; switches only act after it.
+    box.sync.check_clones()
+    return box
+
+
+def _shared_clone_box(db, tmp_path, **kwargs):
+    box = _clone_box(db, tmp_path, **kwargs)
+    box.share(CL)
+    box.sync.on_local_change()
+    box.sync.take_applied_clones()
+    box.notify.reset_mock()
+    return box
+
+
+def _events(log, level='warning'):
+    return [c.kwargs.get('event') for c in getattr(log, level).call_args_list]
+
+
+# joining
+
+def test_switching_a_clone_on_joins_it_at_once(db, tmp_path):
+    db.put('theme', '2', CL)
+    box = _clone_box(db, tmp_path)
+    box.share(CL)
+    box.sync.on_local_change()
+    assert box.clones[CL].values['theme'] == '2'
+    box.notify.assert_called_once_with(CL, 1)
+    assert box.sync.take_applied_clones() == {CL: ['theme']}
+    assert db.box_clones[box.sync._box_id] == {CL: 'Kids'}
+    assert box.sync.sharing_clones() == [CL]
+    assert box.clones[CL].values['sync_joined'] == 'true'
+    assert box.clone_state(CL).marked is True
+
+
+def test_unrelated_save_with_a_paused_clone_makes_no_database_call(db, tmp_path):
+    box = _clone_box(db, tmp_path)
+    box.avail[CL] = 'other_version'
+    box.share(CL)
+    box.sync.on_local_change()
+    db.calls.clear()
+    box.sync.on_local_change()
+    assert db.calls == []
+
+
+def test_first_device_seeds_a_clone(db, tmp_path):
+    box = _clone_box(db, tmp_path, others=False, theme='1')
+    box.share(CL)
+    box.sync.on_local_change()
+    assert db.rows[(CL, 'theme')][0] == '1'
+    assert db.rows[(CL, RO)][0] == '{}'
+    assert (ADDON_ID, 'theme') not in db.rows
+
+
+def test_clone_own_values_win_when_no_device_shares_it(db, tmp_path):
+    db.put('theme', '2', CL)
+    box = _clone_box(db, tmp_path, others=False)
+    box.share(CL)
+    box.sync.on_local_change()
+    assert box.clones[CL].values['theme'] == '0'
+    assert db.rows[(CL, 'theme')][0] == '0'
+
+
+def test_old_form_list_is_seeded_and_kept(db, tmp_path):
+    box = _clone_box(db, tmp_path, others=False, **{RO: '[367, 42]'})
+    box.share(CL)
+    box.sync.on_local_change()
+    assert db.rows[(CL, RO)][0] == "{'42': '', '367': ''}"
+    assert box.clones[CL].values[RO] == '[367, 42]'
+    box.sync.check_clones()
+    assert [w for w in db.writes if w[0] == RO] == []
+
+
+def test_clone_syncs_primary_function(db, tmp_path):
+    db.put('primary_function', '0', CL)
+    box = _clone_box(db, tmp_path, primary_function='2')
+    box.share(CL)
+    box.sync.on_local_change()
+    assert box.clones[CL].values['primary_function'] == '0'
+    assert box.store.values.get('primary_function', '') != '0'
+
+
+# receiving and sending
+
+def test_clone_edit_is_sent_when_its_file_changes(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.edit_clone(CL, 'theme', '3')
+    assert box.sync.check_clone_edits() is True
+    assert db.rows[(CL, 'theme')][0] == '3'
+    db.calls.clear()
+    assert box.sync.check_clone_edits() is False
+    assert db.calls == []
+
+
+def test_fresh_clone_edit_wins_when_a_check_comes_before_the_watch(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.put('theme', '1', CL)
+    box.edit_clone(CL, 'theme', '3')
+    box.sync.check_clones()
+    assert db.rows[(CL, 'theme')][0] == '3'
+    assert box.clones[CL].values['theme'] == '3'
+
+
+def test_unchanged_clone_file_reads_no_settings(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.clones[CL].broken = True
+    assert box.sync.check_clone_edits() is False
+
+
+def test_own_apply_is_not_taken_for_an_edit(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.put('theme', '2', CL)
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+    writes = list(db.writes)
+    assert box.sync.check_clone_edits() is False
+    assert db.writes == writes
+
+
+def test_clone_edit_waits_for_the_settings_screen(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.flags['ui'] = True
+    box.edit_clone(CL, 'theme', '3')
+    assert box.sync.check_clone_edits() is False
+    assert db.rows[(CL, 'theme')][0] == '0'
+    box.flags['ui'] = False
+    assert box.sync.check_clone_edits() is True
+    assert db.rows[(CL, 'theme')][0] == '3'
+
+
+def test_clone_edit_kept_while_database_is_down(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.fail = True
+    box.edit_clone(CL, 'theme', '3')
+    with _logs():
+        box.sync.check_clone_edits()
+    assert box.clone_state(CL).pending == {'theme': box.clone_state(CL).last_applied_rev}
+    db.fail = False
+    box.sync.check()
+    box.sync.check_clones()
+    assert db.rows[(CL, 'theme')][0] == '3'
+    assert db.writes[-1][3] is not None
+
+
+def test_clone_random_order_list_is_merged(db, tmp_path):
+    db.put(RO, d(1), CL)
+    box = _shared_clone_box(db, tmp_path)
+    db.put(RO, d(1, 2), CL)
+    box.edit_clone(CL, RO, d(1, 3))
+    box.sync.check_clone_edits()
+    assert db.rows[(CL, RO)][0] == d(1, 2, 3)
+    assert box.clones[CL].values[RO] == d(1, 2, 3)
+
+
+def test_rows_never_cross_addons(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.store.values.update({'sync_group_look': 'true', 'theme': '0'})
+    box.sync.on_local_change()
+    db.put('theme', '2', CL)
+    box.sync.check()
+    assert box.store.values['theme'] == '0'
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+    box.store.values['theme'] = '1'
+    box.sync.on_local_change()
+    assert db.rows[(ADDON_ID, 'theme')][0] == '1'
+    assert db.rows[(CL, 'theme')][0] == '2'
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+
+
+def test_failed_write_does_not_send_the_old_value(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.clones[CL].raise_on = {'theme'}
+    db.put('theme', '2', CL)
+    with _logs():
+        box.sync.check_clones()
+    writes = list(db.writes)
+    box.mtimes[CL] += 1
+    box.sync.check_clone_edits()
+    assert db.writes == writes
+    box.clones[CL].raise_on = set()
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+
+
+def test_waiting_keys_are_read_in_one_query(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.flags['ui'] = True
+    db.put(PS, 'true')
+    db.put(RO, d(5))
+    box.sync.check()
+    assert set(box.sync._main.state.deferred) == {PS, RO}
+    box.flags['ui'] = False
+    db.calls.clear()
+    box.sync.check()
+    assert db.calls.count('get_setting_rows') == 1
+    assert box.store.values[PS] == 'true' and box.store.values[RO] == d(5)
+
+
+# lost settings
+
+def _remake(box, cid, **values):
+    """The clone is uninstalled and made again: defaults, no marker."""
+    store = box.clones[cid]
+    store.values = {RO: '{}', 'theme': '0', 'name': store.values['name'], **values}
+    box.mtimes[cid] += 1
+
+
+@pytest.mark.parametrize('case', ['between_checks', 'database_down', 'file_deleted',
+                                  'no_other_device', 'main'])
+def test_lost_settings_are_never_sent(db, tmp_path, case):
+    db.put('theme', '2', CL)
+    box = _shared_clone_box(db, tmp_path)
+    assert box.clones[CL].values['theme'] == '2'
+    if case == 'main':
+        box.store.values.update({'sync_group_look': 'true'})
+        db.put('theme', '2')
+        box.sync.on_local_change()
+        assert box.store.values['theme'] == '2'
+        box.store.values = {RO: '{}', PS: 'false', 'theme': '0', 'sync_group_look': 'true',
+                            'shared_clones': json.dumps([CL])}
+    elif case == 'database_down':
+        db.fail = True
+        _remake(box, CL)
+        with _logs():
+            box.sync.check()
+            box.sync.check_clones()
+            box.sync.check_clone_edits()
+        db.fail = False
+    elif case == 'file_deleted':
+        box.clones[CL].values = {'name': 'Kids'}
+        box.mtimes[CL] = 0
+    else:
+        if case == 'no_other_device':
+            db.other_clones = {}
+        _remake(box, CL)
+    with _logs() as log:
+        for _ in range(3):
+            box.sync.check()
+            box.sync.check_clones()
+            box.sync.check_clone_edits()
+    assert not [w for w in db.writes if w[1] == '0' and w[0] == 'theme']
+    assert db.rows[(CL, 'theme')][0] == '2'
+    if case == 'main':
+        assert box.store.values['theme'] == '2'
+        assert box.state.marked is True
+    elif case != 'file_deleted':
+        assert box.clones[CL].values['theme'] == '2'
+        assert box.clones[CL].values['sync_joined'] == 'true'
+    assert 'settings_sync.settings_lost' in _events(log)
+
+
+def test_one_look_without_the_marker_sends_nothing_and_drops_nothing(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.clones[CL].values['sync_joined'] = ''
+    box.edit_clone(CL, 'theme', '3')
+    writes = list(db.writes)
+    box.sync.check_clones()
+    assert db.writes == writes
+    state = box.clone_state(CL)
+    assert state.joined == {'clone'} and state.snapshot and state.marked
+    box.clones[CL].values['sync_joined'] = 'true'
+    box.sync.check_clones()
+    assert db.rows[(CL, 'theme')][0] == '3'
+
+
+def test_state_from_before_the_marker_only_gets_it_written(db, tmp_path):
+    box = _joined(db, tmp_path)
+    with open(box.path) as fh:
+        data = json.load(fh)
+    data['databases']['easytv_db']['marked'] = False
+    with open(box.path, 'w') as fh:
+        json.dump(data, fh)
+    box.store.values.pop('sync_joined')
+    restarted = Box(db, tmp_path)
+    restarted.store.values = box.store.values
+    restarted.start()
+    assert box.store.values['sync_joined'] == 'true'
+    assert restarted.state.marked is True
+    assert restarted.state.joined == {'tracking'}
+    assert db.writes == []
+
+
+def test_marker_waits_for_the_settings_screen(db, tmp_path):
+    box = Box(db, tmp_path)
+    box.flags['ui'] = True
+    box.start()
+    assert 'sync_joined' not in box.store.values
+    assert box.state.marked is False
+    box.flags['ui'] = False
+    box.sync.check()
+    assert box.store.values['sync_joined'] == 'true'
+    assert box.state.marked is True
+
+
+# availability
+
+def test_disabled_clone_is_paused(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.avail[CL] = 'disabled'
+    db.put('theme', '2', CL)
+    with _logs() as log:
+        box.sync.check_clones()
+        box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '0'
+    assert _events(log, 'info').count('settings_sync.clone_paused') == 1
+    assert log.info.call_args_list[_events(log, 'info').index(
+        'settings_sync.clone_paused')].kwargs['reason'] == 'disabled'
+    assert box.clone_state(CL).joined == {'clone'}
+    assert db.box_clones[box.sync._box_id] == {CL: 'Kids'}
+    box.avail[CL] = 'ready'
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+
+
+def test_outdated_clone_is_paused_and_catches_up_after_its_update(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.avail[CL] = 'other_version'
+    db.put('theme', '2', CL)
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '0'
+    box.avail[CL] = 'ready'
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+
+
+def test_edit_made_while_outdated_survives_the_update(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.avail[CL] = 'other_version'
+    box.edit_clone(CL, 'theme', '3')
+    with _logs() as log:
+        for phase in ('other_version', 'missing', 'disabled', 'other_version'):
+            box.avail[CL] = phase
+            box.sync.check()
+            box.sync.check_clones()
+            assert box.sync.check_clone_edits() is False
+            if phase == 'missing':
+                assert db.box_clones[box.sync._box_id] == {}
+    assert db.rows[(CL, 'theme')][0] == '0'
+    assert not [e for e in _events(log) if e and 'error' in e]
+    box.avail[CL] = 'ready'
+    box.sync.check_clones()
+    assert db.rows[(CL, 'theme')][0] == '3'
+    assert db.box_clones[box.sync._box_id] == {CL: 'Kids'}
+
+
+def test_failing_clone_does_not_stop_the_others(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.add_clone(CL2, name='News')
+    box.share(CL, CL2)
+    box.sync.on_local_change()
+    box.clones[CL].broken = True
+    db.put('theme', '2', CL2)
+    db.put(PS, 'true')
+    with _logs() as log:
+        assert box.sync.check() == [PS]
+        box.sync.check_clones()
+        box.sync.check_clones()
+    assert box.clones[CL2].values['theme'] == '2'
+    assert _events(log).count('settings_sync.clone_error') == 1
+    box.clones[CL].broken = False
+    with _logs() as log:
+        box.sync.check_clones()
+    assert 'settings_sync.check_recovered' in _events(log, 'info')
+
+
+def test_paused_clone_does_not_keep_the_status_waiting(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.flags['ui'] = True
+    db.put('theme', '2', CL)
+    box.sync.check()
+    box.sync.check_clones()
+    assert box.sync.status() == (mod.STATUS_WAITING, 1)
+    box.avail[CL] = 'disabled'
+    box.sync.check_clones()
+    assert box.sync.status() == (mod.STATUS_OK, 0)
+
+
+def test_database_lost_during_one_clone_skips_the_rest(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.add_clone(CL2, name='News')
+    box.share(CL, CL2)
+    box.sync.on_local_change()
+    db.put('theme', '2', CL)
+    db.put('theme', '2', CL2)
+    real = box.clones[CL].factory
+
+    def going_down():
+        db.fail = True
+        return real()
+    box.clones[CL].factory = going_down
+    with _logs() as log:
+        box.sync.check_clones()
+    assert box.clones[CL2].values['theme'] == '0'
+    assert _events(log).count('settings_sync.clone_error') <= 1
+    box.clones[CL].factory = real
+    db.fail = False
+    box.sync.check()
+    box.sync.check_clones()
+    assert box.clones[CL2].values['theme'] == '2'
+
+
+# leaving
+
+def test_switching_a_clone_off_keeps_its_values(db, tmp_path):
+    db.put('theme', '2', CL)
+    box = _shared_clone_box(db, tmp_path)
+    box.share()
+    box.sync.on_local_change()
+    assert box.clones[CL].values['theme'] == '2'
+    assert box.clone_state(CL).joined == set()
+    assert db.box_clones[box.sync._box_id] == {}
+    assert box.sync.sharing_clones() == []
+    db.put('theme', '1', CL)
+    box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+
+
+def test_stop_takes_the_device_off_the_clone_lists(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.sync.stop()
+    assert db.box_clones[box.sync._box_id] == {}
+    assert box.clone_state(CL).joined == {'clone'}
+
+
+def test_database_cleared_while_kodi_was_off_rejoins_clones(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path, others=False)
+    db.rows.clear()
+    db.box_clones.clear()
+    db.epoch = 'e2'
+    restarted = Box(db, tmp_path)
+    restarted.clones, restarted.avail, restarted.mtimes = box.clones, box.avail, box.mtimes
+    restarted.store.values = box.store.values
+    with _logs():
+        restarted.start()
+        restarted.sync.check_clones()
+    assert db.rows[(CL, 'theme')][0] == '0'
+    assert db.box_clones[restarted.sync._box_id] == {CL: 'Kids'}
+
+
+def test_database_cleared_while_a_clone_was_paused(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.avail[CL] = 'disabled'
+    db.rows.clear()
+    db.epoch = 'e2'
+    db.put('theme', '2', CL)
+    with _logs():
+        box.sync.check()
+        box.sync.check_clones()
+    box.avail[CL] = 'ready'
+    with _logs():
+        box.sync.check_clones()
+    assert box.clones[CL].values['theme'] == '2'
+    assert box.clone_state(CL).epoch == 'e2'
+
+
+# cost
+
+def test_no_extra_queries_with_all_clones_off(db, tmp_path):
+    box = _clone_box(db, tmp_path)
+    db.calls.clear()
+    box.sync.check_clones()
+    assert box.sync.check_clone_edits() is False
+    assert db.calls == []
+
+
+def test_start_does_not_touch_clones(db, tmp_path):
+    box = _clone_box(db, tmp_path)
+    box.share(CL)
+    box.clones[CL].broken = True
+    restarted = Box(db, tmp_path)
+    restarted.clones, restarted.avail = box.clones, box.avail
+    restarted.store.values = box.store.values
+    assert restarted.start() is True
+    assert (CL, 'theme') not in db.rows
+
+
+def test_box_clones_written_once_per_change(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.calls.clear()
+    for _ in range(3):
+        box.sync.check()
+        box.sync.check_clones()
+    assert 'set_box_clones' not in db.calls
+
+
+def test_heartbeat_between_clones(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.add_clone(CL2, name='News')
+    box.share(CL, CL2)
+    box.sync.on_local_change()
+    box.heartbeats.clear()
+    box.sync.check_clones()
+    assert len(box.heartbeats) == 2
+
+
+def test_start_keeps_stored_clone_states(db, tmp_path):
+    _shared_clone_box(db, tmp_path)
+    restarted = Box(db, tmp_path)
+    restarted.start()
+    assert restarted.clone_state(CL).joined == {'clone'}
+
+
+# --- whole-branch review -------------------------------------------------------
+
+def test_clone_turned_off_and_on_again_gets_its_marker(db, tmp_path):
+    db.put('theme', '2', CL)
+    box = _shared_clone_box(db, tmp_path)
+    db.other_clones = {}
+    box.share()
+    box.sync.on_local_change()
+    _remake(box, CL)
+    box.share(CL)
+    box.sync.on_local_change()
+    assert box.clones[CL].values.get('sync_joined') == 'true'
+    box.edit_clone(CL, 'theme', '3')
+    with _logs() as log:
+        for _ in range(3):
+            box.sync.check_clone_edits()
+            box.sync.check()
+            box.sync.check_clones()
+    assert 'settings_sync.settings_lost' not in _events(log)
+    assert box.clones[CL].values['theme'] == '3'
+    assert db.rows[(CL, 'theme')][0] == '3'
+
+
+def test_clone_save_during_its_run_is_sent(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.put('view_style', '1', 'script.easytv.other')  # a new revision: the clone receives
+    orig = db.get_setting_rows
+    done = []
+
+    def rows(addon_id, ids, since=0):
+        found = orig(addon_id, ids, since)
+        if addon_id == CL and not done:
+            done.append(1)
+            box.edit_clone(CL, 'theme', '3')   # the user closes the settings screen now
+        return found
+    db.get_setting_rows = rows
+    box.sync.check_clones()
+    db.get_setting_rows = orig
+    for _ in range(2):
+        box.sync.check_clone_edits()
+    assert db.rows[(CL, 'theme')][0] == '3'
+
+
+def test_idle_clone_watch_touches_no_file(db, tmp_path):
+    from resources.lib.service import sync_state
+    box = _joined(db, tmp_path)
+    reads = []
+    real = sync_state._read
+    with patch.object(sync_state, '_read', side_effect=lambda p: reads.append(p) or real(p)), \
+            patch.object(sync_state, 'save_sync_state') as save:
+        for _ in range(3):
+            box.sync.check_clone_edits()
+    assert reads == [] and not save.called
+
+
+def test_clone_switched_off_while_database_is_down_sends_nothing(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.fail = True
+    box.share()
+    with _logs():
+        box.sync.on_local_change()
+    db.fail = False
+    box.edit_clone(CL, 'theme', '3')
+    with _logs():
+        box.sync.check_clone_edits()
+    assert db.rows.get((CL, 'theme'), ('x',))[0] != '3'
+
+
+def test_clone_log_lines_name_the_clone(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.flags['ui'] = True
+    db.put('theme', '2', CL)
+    with _logs() as log:
+        box.sync.check_clones()
+    deferred = [c for c in log.debug.call_args_list
+                if c.kwargs.get('event') == 'settings_sync.apply_deferred']
+    assert deferred and all(c.kwargs.get('addon_id') == CL for c in deferred)
+
+
+def test_main_lost_settings_log_names_no_addon(db, tmp_path):
+    box = _joined(db, tmp_path, sync_group_look='true')
+    box.sync.on_local_change()
+    box.store.values.pop('sync_joined', None)
+    with _logs() as log:
+        box.sync.check()
+        box.sync.check()
+    lost = [c for c in log.warning.call_args_list
+            if c.kwargs.get('event') == 'settings_sync.settings_lost']
+    assert lost and 'addon_id' not in lost[0].kwargs
+
+
+def test_clone_disabled_during_its_run_is_paused_not_an_error(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    db.put('theme', '2', CL)
+
+    def disabled_now():
+        box.avail[CL] = 'disabled'
+        raise RuntimeError('add-on not found')
+    box.clones[CL].on_get = disabled_now
+    with _logs() as log:
+        box.sync.check_clones()
+    assert 'settings_sync.clone_error' not in _events(log)
+    assert 'settings_sync.clone_paused' in _events(log, 'info')
+
+
+def test_clones_wait_for_the_first_background_check(db, tmp_path):
+    box = _joined(db, tmp_path)
+    box.add_clone(CL, name='Kids')
+    db.other_clones = {CL: 'Kids'}
+    box.share(CL)
+    box.sync.on_local_change()
+    assert box.sync.sharing_clones() == []
+    assert box.sync._box_id not in db.box_clones
+    box.sync.check_clones()
+    assert box.clone_state(CL).joined == {'clone'}
+
+
+def test_clones_checked_only_after_the_first_background_check(db, tmp_path):
+    box = _joined(db, tmp_path)
+    assert box.sync.clones_checked is False
+    box.sync.check_clones()
+    assert box.sync.clones_checked is True

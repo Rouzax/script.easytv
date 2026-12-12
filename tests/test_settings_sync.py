@@ -45,6 +45,8 @@ MAIN_ONLY_SETTINGS: Set[str] = {
     "sync_group_playlist",
     "sync_group_prompts",
     "sync_group_guided",
+    "sync_group_launch",
+    "shared_clones",
     "clear_sync_data",
     "clone",
 }

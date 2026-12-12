@@ -130,7 +130,7 @@ When you first enable sync:
 
 ## Shared Settings
 
-Besides watch progress, your devices can share EasyTV settings: change a setting on one device and the others follow. Two settings are always shared. For all others you choose, per group and per device.
+Besides watch progress, your devices can share EasyTV settings: change a setting on one device and the others follow. Two settings are always shared. For all others you choose, per group and per device. The settings of a [clone](clones.md) can be shared too: see [Sharing a Clone's Settings](#sharing-a-clones-settings).
 
 ### Always Shared
 
@@ -145,7 +145,7 @@ Two settings decide which episode is "next" for a show, so every device with syn
 
 Open **Settings → Advanced → Multi-Instance Sync → Shared settings...**. The button appears when sync is on.
 
-![The Shared settings window with the six groups](assets/screenshots/dialog-shared-settings.png)
+![The Shared settings window with the setting groups](assets/screenshots/dialog-shared-settings.png)
 
 Every group is off until you turn it on, and a setting is only shared between the devices that have its group on. So turn a group on **on every device that should match**.
 
@@ -156,6 +156,7 @@ Every group is off until you turn it on, and a setting is only shared between th
 | **Random Playlist** | Playlist content and length, repeating shows, episode and movie selection, unwatched episode chance, movie chance, unfinished episodes and movies, resume points, movies from a random point, show info when playing |
 | **Playback prompts** | The next-episode prompt, the warning about earlier unwatched episodes, the prompt to continue a playlist, return to EasyTV after playback |
 | **Guided questions** | Every setting of the [guided questions](guided-questions.md), including the pre-set genres |
+| **When I open EasyTV** | Whether opening EasyTV shows the episode list, plays a random playlist, or asks. This group is for the main add-on; a clone's own launch choice is shared with the clone's other settings |
 
 Select a group to see what turning it on does, before anything changes:
 
@@ -178,14 +179,44 @@ Turning a group off keeps this device's settings as they are. They no longer fol
 
 | Setting | Why |
 |---------|-----|
-| When I open EasyTV, and Show notification when ready | Chosen per device |
+| Show notification when ready | Chosen per device |
 | The smart playlist files for shows and for movies, and whether to ask for a playlist each time | The location can differ per device |
 | Auto-generated playlists | Each device writes its own playlist files |
 | Debug logging | For finding a problem on one device |
 | Enable multi-instance sync | Each device turns sync on itself |
 | Custom icon | The image is stored on the device |
 
-[Clones](clones.md) keep their own settings too.
+A [clone](clones.md) has its own settings, apart from the main add-on's. They can be shared as well: see the next section.
+
+### Sharing a Clone's Settings
+
+If you made the same clone on several devices, for example a "Kids" clone, its settings can be kept the same on all of them. A change to the Kids clone on one device then reaches the Kids clone on the others.
+
+**What you need:**
+
+- The clone on each device, made with the same name. EasyTV names a clone's add-on after the name you give it, and that add-on name is how the devices recognise it as the same clone.
+- On each device, the clone on the same EasyTV version as the main add-on there. After you update EasyTV, open each clone once and choose **Update**.
+
+**Turning it on:** open **Shared settings...**. Your clones are listed below the groups, each with the other devices that share it. Select one to see what turning it on changes, the same as for a group, and choose **Turn on**. Do this on every device that should match. In the first minute after Kodi starts, the clone joins at EasyTV's first check of the shared settings, within about a minute, instead of at once.
+
+- **Other devices already share the clone:** this clone takes their values, and a notification names the clone and how many settings changed.
+- **No other device shares it:** this clone's settings become the shared ones for every device that has a clone with the same name.
+
+A clone has a single switch for all its settings; there are no groups. These clone settings are not shared:
+
+| Setting | Why |
+|---------|-----|
+| The smart playlist files for shows and for movies, and whether to ask for a playlist each time | The location can differ per device |
+| Custom icon | The image is stored on the device |
+| Debug logging | For finding a problem on one device |
+
+> **Using a smart playlist in a shared clone?** Choose the playlist file on each device. If the devices share a playlists folder, they can all point at the same playlist file. A clone set to a default playlist that has none chosen on this device yet says so when you open it, instead of showing your whole library.
+
+**When a clone change arrives:** a change you save in a clone's settings is sent within a few seconds of closing its settings screen. The other devices pick it up within about a minute, with the same waits for playback and open settings screens as for the main add-on.
+
+**When a clone can't take part:** the window shows **Update first** for a clone on another EasyTV version than the main add-on, and **Disabled** for a clone disabled in Kodi. Until you update or enable it, that clone doesn't send or receive settings. Changes you made to it meanwhile are sent once it can take part again.
+
+**Turning a clone off or removing it** changes nothing on the other devices: they keep the clone's settings and go on sharing them with each other. If you remove a clone and make it again with the same name while its switch is still on, the new clone takes the shared settings. To give the new clone its own settings instead, turn the clone off in **Shared settings...** before you remove it: a removed clone is no longer listed there.
 
 ### Telling Your Devices Apart
 
@@ -259,7 +290,7 @@ You can clear all shared sync data if you need a fresh start:
 
 This deletes all show tracking data, the shared episode analysis and the shared settings from the shared database, and resets the revision counter. The next service restart will repopulate the data. Each device refills the shared episode analysis from its own copy at its next full refresh, so nothing has to be measured again.
 
-Your settings are not lost: each device still has them, and the groups you turned on stay on. Within about a minute every device joins again, and the first one to do so shares its values. If your devices had different values before you cleared, that first device's values become the ones every device uses.
+Your settings are not lost: each device still has them, and the groups and clones you turned on stay on. Within about a minute every device joins again, and the first one to do so shares its values. If your devices had different values before you cleared, that first device's values become the ones every device uses.
 
 ### When to Clear Sync Data
 
@@ -276,7 +307,7 @@ Your settings are not lost: each device still has them, and the groups you turne
 
 | Limitation | Details |
 |------------|---------|
-| **Clones don't sync** | [Clones](clones.md) use the main addon's background service data locally. They don't participate in multi-instance sync, and their settings are not shared. |
+| **Clones follow the main add-on's episodes** | [Clones](clones.md) have no background service of their own: they use the next episodes the main add-on tracks. Their settings can be shared, see [Sharing a Clone's Settings](#sharing-a-clones-settings). |
 | **Requires shared MySQL/MariaDB** | SQLite (Kodi's default) doesn't support multi-device access. |
 | **pymysql required** | The `script.module.pymysql` addon must be available. It's bundled with EasyTV but must be importable. |
 | **One-way episode tracking** | Sync shares which episode is "next". It doesn't sync Kodi's watch status, which is handled by Kodi's own shared database. |
@@ -333,6 +364,6 @@ Devices show different next episodes for the same show.
 
 - **[Installation](installation.md):** Setting up EasyTV
 - **[Settings Reference](settings-reference.md):** Multi-instance sync settings
-- **[Clones](clones.md):** Why clones don't participate in sync
+- **[Clones](clones.md):** Making clones, and what each one keeps of its own
 - **[Random-Order Shows](random-order-shows.md):** Must match across devices
 - **[Troubleshooting](troubleshooting-and-faq.md):** More troubleshooting tips

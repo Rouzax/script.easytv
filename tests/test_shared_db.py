@@ -1239,17 +1239,17 @@ class TestSettingsTables:
             db.set_box_groups("box-a", ["look"])
         conn.rollback.assert_called()
 
-    def _devices(self, rows):
+    def _devices(self, rows, clone_rows=()):
         db, conn, cursor = _settings_db()
-        cursor.fetchall.return_value = rows
+        cursor.fetchall.side_effect = [rows, list(clone_rows)]
         return db.get_devices(), cursor
 
     def test_devices_carry_names_and_groups(self):
         devices, _ = self._devices([
             ("a", "Living room|AA:BB", "look"), ("a", "Living room|AA:BB", "tracking"),
             ("b", "Bedroom|", None)])
-        assert devices == [("a", "Living room", frozenset({"look", "tracking"})),
-                           ("b", "Bedroom", frozenset())]
+        assert [d[:3] for d in devices] == [("a", "Living room", frozenset({"look", "tracking"})),
+                                            ("b", "Bedroom", frozenset())]
 
     def test_device_names_are_cleaned(self):
         names = [d.name for d in self._devices([
@@ -1269,8 +1269,66 @@ class TestSettingsTables:
 
     def test_devices_unseen_for_30_days_are_not_listed(self):
         _, cursor = self._devices([])
-        sql, params = cursor.execute.call_args.args
+        sql, params = cursor.execute.call_args_list[0].args
         assert "last_seen >" in sql and "INTERVAL %s DAY" in sql and params == (30,)
+
+    def test_creates_box_clones_table(self):
+        db, conn, cursor = _recording_db()
+        db._create_settings_tables()
+        sql = " ".join(_sql(cursor))
+        assert "CREATE TABLE IF NOT EXISTS etv_sync_box_clones" in sql
+        assert "addon_id VARCHAR(100)" in " ".join(sql.split())
+
+    def test_clear_all_data_empties_box_clones(self):
+        db, conn, cursor = _settings_db()
+        db.clear_all_data()
+        assert "DELETE FROM etv_sync_box_clones" in _sql(cursor)
+
+    def test_box_clones_replace_this_boxs_rows(self):
+        db, conn, cursor = _settings_db()
+        order = _events(conn, cursor)
+        db.set_box_clones("box-a", {"script.easytv.kids": "Kids", "script.easytv.den": "Den"})
+        body = order[order.index("COMMIT") + 1:]
+        assert body[0].startswith("DELETE FROM etv_sync_box_clones WHERE box_id = %s")
+        assert all(s.startswith("INSERT INTO etv_sync_box_clones") for s in body[1:-1])
+        assert body[-1] == "COMMIT"
+        inserted = [c.args[1] for c in cursor.execute.call_args_list if "INSERT" in c.args[0]]
+        assert inserted == [("box-a", "script.easytv.den", "Den"),
+                            ("box-a", "script.easytv.kids", "Kids")]
+
+    def test_box_clones_failure_rolls_back(self):
+        db, conn, cursor = _settings_db()
+        cursor.execute.side_effect = _DbError(1205, "lock wait timeout")
+        with pytest.raises(_DbError):
+            db.set_box_clones("box-a", {"script.easytv.kids": "Kids"})
+        conn.rollback.assert_called()
+
+    def test_devices_list_their_clones(self):
+        devices, cursor = self._devices(
+            [("a", "Den|1", "look"), ("b", "Bedroom|2", None)],
+            [("a", "script.easytv.kids", "Kids"), ("b", "script.easytv.kids", "Kids"),
+             ("b", "script.easytv.news", "News")])
+        assert devices[0].clones == {"script.easytv.kids": "Kids"}
+        assert devices[1].clones == {"script.easytv.kids": "Kids", "script.easytv.news": "News"}
+        assert "sync_box_clones" in cursor.execute.call_args_list[1].args[0]
+
+    def test_device_clones_are_cleaned(self):
+        devices, _ = self._devices(
+            [("a", "Den|1", None)],
+            [("a", "script.easytv/../x", "Bad"), ("a", "script.easytv.A", "Bad"),
+             ("a", "script.easytv." + "a" * 200, "Bad"), ("a", "script.easytv.ok", "[B]Ok\x07"),
+             ("a", "script.easytv.blank", None), ("z", "script.easytv.gone", "Gone")])
+        assert devices[0].clones == {"script.easytv.ok": "BOk",
+                                     "script.easytv.blank": "script.easytv.blank"}
+
+    def test_device_without_clones_is_still_listed(self):
+        devices, _ = self._devices([("a", "Den|1", None)])
+        assert devices[0].clones == {}
+        assert devices[0].groups == frozenset()
+
+    def test_device_names_lose_label_codes(self):
+        names = [d.name for d in self._devices([("a", "[COLOR red]Den[/COLOR]|1", None)])[0]]
+        assert names == ["COLOR redDen/COLOR"]
 
     def test_touch_box_upserts(self):
         db, conn, cursor = _settings_db()

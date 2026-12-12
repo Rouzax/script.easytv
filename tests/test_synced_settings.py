@@ -14,7 +14,8 @@ _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def test_groups_in_order_with_the_tracking_settings_first():
-    assert list(ss.GROUPS) == ['tracking', 'look', 'filter', 'playlist', 'prompts', 'guided']
+    assert list(ss.GROUPS) == ['tracking', 'look', 'filter', 'playlist', 'prompts', 'guided',
+                               'launch']
     assert ss.GROUPS[ss.TRACKING] == ('random_order_shows', 'include_positioned_specials')
     assert ss.GROUPS[ss.LOOK] == ('theme', 'view_style', 'sort_by', 'sort_reverse',
                                   'limit_shows', 'window_length')
@@ -33,6 +34,8 @@ def test_every_setting_is_synced_once_or_never(name):
     assert len(synced) == len(set(synced))
     assert not set(synced) & ss.NEVER_SYNCED
     for sid, element in _xml_settings(name).items():
+        if name == 'settings_clone.xml' and sid not in ss.CLONE_KEYS and sid in synced:
+            continue
         exempt = (sid in ss.NEVER_SYNCED or element.get('type') == 'action'
                   or sid.endswith('_display') or sid in ss.GROUP_SWITCHES.values())
         assert (sid in synced) != exempt, sid
@@ -114,7 +117,7 @@ def test_genre_lists():
 def test_selection_is_a_show_dict():
     assert ss.validate_value('selection', "{'7': 'B', 5: 'A'}") == "{'5': 'A', '7': 'B'}"
     assert ss.validate_value('selection', 'none') == '{}'
-    assert ss.validate_value('selection', '[5]') is None
+    assert ss.validate_value('selection', '[5]') == "{'5': ''}"
 
 
 def test_active_groups_follow_switches():
@@ -145,8 +148,13 @@ def test_show_dict_keys_sorted_numerically():
             == "{'9': 'A', '10': 'B'}")
 
 
-def test_rejects_list_format():
-    assert ss.validate_value('random_order_shows', '[5, 7]') is None
+def test_old_list_form_is_accepted():
+    # Clones last saved before 1.2.3 still hold their lists as bare ids.
+    assert ss.validate_value('random_order_shows', '[367, 42]') == "{'42': '', '367': ''}"
+    assert ss.validate_value('selection', '[367, "x"]') is None
+    assert ss.validate_value('selection', '[0]') is None
+    assert ss.validate_value('selection', '[True]') is None
+    assert ss.validate_value('selection', str(list(range(1, 5002)))) is None
 
 
 def test_rejects_non_int_keys_and_non_str_titles():
@@ -313,3 +321,76 @@ def test_synced_settings_help_names_their_group():
     for sid, element in _xml_settings('settings_clone.xml').items():
         # A clone's settings belong to the clone and are not shared.
         assert 'Shared with your other devices' not in strings.get(element.get('help') or '', ''), sid
+
+
+def test_launch_is_its_own_group_and_off_by_default():
+    assert ss.GROUPS[ss.LAUNCH] == ('primary_function',)
+    assert ss.GROUP_SWITCHES[ss.LAUNCH] == 'sync_group_launch'
+    assert ss.GROUP_NAME_IDS[ss.LAUNCH] == 32500
+    assert 'primary_function' not in ss.NEVER_SYNCED
+    for value in ('0', '1', '2'):
+        assert ss.validate_value('primary_function', value) == value
+    assert ss.validate_value('primary_function', '3') is None
+    assert _xml_settings('settings.xml')['sync_group_launch'].findtext('default') == 'false'
+
+
+def test_clone_keys_match_settings_clone_xml():
+    clone = _xml_settings('settings_clone.xml')
+    expected = tuple(k for keys in ss.GROUPS.values() for k in keys if k in clone)
+    assert ss.CLONE_KEYS == expected
+    assert 'primary_function' in ss.CLONE_KEYS
+
+
+def test_every_clone_setting_is_synced_or_local():
+    for sid, element in _xml_settings('settings_clone.xml').items():
+        local = (sid in ss.NEVER_SYNCED or element.get('type') == 'action'
+                 or sid.endswith('_display'))
+        assert (sid in ss.CLONE_KEYS) != local, sid
+
+
+def test_sync_markers_are_hidden_and_local():
+    for name in ('settings.xml', 'settings_clone.xml'):
+        joined = _xml_settings(name)['sync_joined']
+        assert joined.get('type') == 'boolean' and joined.findtext('default') == 'false'
+        assert joined.findtext('level') == '4'
+    shared = _xml_settings('settings.xml')['shared_clones']
+    assert shared.get('type') == 'string' and shared.findtext('default') == '[]'
+    assert 'shared_clones' not in _xml_settings('settings_clone.xml')
+    assert {'sync_joined', 'shared_clones'} <= ss.NEVER_SYNCED
+
+
+@pytest.mark.parametrize('addon_id', [
+    'script.easytv', 'script.easytv.', 'script.easytv...x', 'script.easytv.kids.',
+    'script.easytv.A', "script.easytv.a'b", 'script.easytv.a/b', 'script.easytv.a\n',
+    'script.easytv.' + 'a' * 87, 'script.easymovie.a', None, 5, 'xscript.easytv.a',
+])
+def test_bad_clone_ids_are_refused(addon_id):
+    assert not ss.is_clone_id(addon_id)
+
+
+@pytest.mark.parametrize('addon_id', [
+    'script.easytv.easytv_-_ask_me', 'script.easytv.kids(2)', 'script.easytv.a.b',
+    'script.easytv.' + 'a' * 86,
+])
+def test_good_clone_ids_are_accepted(addon_id):
+    assert ss.is_clone_id(addon_id)
+
+
+@pytest.mark.parametrize('raw, expected', [
+    ('', []), ('x', []), ('{}', []), ('null', []),
+    ('[1, "script.easytv.a", "script.easytv.a"]', ['script.easytv.a']),
+    ('["script.easytv.b", "script.easytv.a", "script.easytv"]',
+     ['script.easytv.a', 'script.easytv.b']),
+])
+def test_shared_clone_ids_ignores_junk(raw, expected):
+    addon = MagicMock()
+    addon.getSetting.side_effect = lambda sid: raw if sid == 'shared_clones' else ''
+    assert ss.shared_clone_ids(addon) == expected
+
+
+def test_shared_clones_value_round_trips():
+    value = ss.shared_clones_value(['script.easytv.b', 'script.easytv.a', 'script.easytv.a'])
+    assert json.loads(value) == ['script.easytv.a', 'script.easytv.b']
+    addon = MagicMock()
+    addon.getSetting.return_value = value
+    assert ss.shared_clone_ids(addon) == ['script.easytv.a', 'script.easytv.b']

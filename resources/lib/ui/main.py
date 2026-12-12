@@ -36,6 +36,7 @@ import xbmcvfs
 
 from resources.lib.constants import (
     ADDON_RESTART_DELAY_MS,
+    DEFAULT_ADDON_ID,
     KODI_HOME_WINDOW_ID,
     PROP_FORCE_SYNC,
     PROP_SERVICE_HEARTBEAT,
@@ -79,16 +80,20 @@ def _get_population(filter_enabled, populate_by, playlist_source,
             return {'playlist': show_playlist_selection(
                 dialog=dialog, logger=log, playlist_type='tvshows'
             )}
-        # Use default playlist - check file exists first
-        if user_playlist_path and user_playlist_path != 'none':
-            if not xbmcvfs.exists(user_playlist_path):
-                log.warning("TV show playlist file not found",
-                           event="playlist.missing", path=user_playlist_path)
-                # 32607 = "TV show playlist not found. Please update your settings."
-                dialog.ok(addon_name, lang(32607))
-                sys.exit()
-            return {'playlist': user_playlist_path}
-        return {'none': ''}
+        # Use default playlist. The file is chosen per device (settings sync
+        # never shares it), so a device can have none yet: opening the whole
+        # library instead would look like the playlist was ignored.
+        if not user_playlist_path or user_playlist_path == 'none':
+            log.warning("No TV show playlist chosen", event="playlist.missing", path='')
+            dialog.ok(addon_name, lang(32910))
+            sys.exit()
+        if not xbmcvfs.exists(user_playlist_path):
+            log.warning("TV show playlist file not found",
+                       event="playlist.missing", path=user_playlist_path)
+            # 32607 = "TV show playlist not found. Please update your settings."
+            dialog.ok(addon_name, lang(32607))
+            sys.exit()
+        return {'playlist': user_playlist_path}
     return {'usersel': selected_shows}
 
 
@@ -106,9 +111,10 @@ def _signal_force_sync_on_open(window):
     Set on UI launch so a consuming instance reflects cross-instance changes
     right away instead of waiting for the next periodic tick. No-op when
     multi-instance sync is disabled. The daemon clears the flag within one
-    event-loop tick.
+    event-loop tick. The switch is read from the main add-on: a clone has
+    none, and its settings are synced by the main add-on's service.
     """
-    if get_bool_setting(SETTING_MULTI_INSTANCE_SYNC):
+    if get_bool_setting(SETTING_MULTI_INSTANCE_SYNC, DEFAULT_ADDON_ID):
         window.setProperty(PROP_FORCE_SYNC, '1')
 
 
@@ -480,8 +486,10 @@ def _handle_version_mismatch(addon_version, addon_version_str, addon_id, script_
         dialog.ok(script_name, lang(32108))
         return False
 
-    # Check if clone is older than service (compare_versions returns -1 if v1 < v2)
-    if compare_versions(addon_version_str, service_version_str) < 0 and addon_id != "script.easytv":
+    # A clone on another version than the service: older after an EasyTV
+    # update, newer after going back to an older EasyTV. Either way its
+    # Update replaces it with the service's version.
+    if compare_versions(addon_version_str, service_version_str) != 0 and addon_id != "script.easytv":
         # Check if we just completed an update - Kodi's addon cache may still report old version
         # Flag contains the target version we updated to, so we can detect if another update
         # happened after the flag was set (service moved past the flagged version)

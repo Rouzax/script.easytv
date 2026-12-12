@@ -39,6 +39,8 @@ EasyTV can filter content using smart playlists in three places:
    - **Use default:** Uses the same playlist every time
 5. If using default, click **Choose playlist file...** to select your `.xsp` file
 
+With **Use default** and no playlist file chosen, opening EasyTV says "No smart playlist is chosen on this device yet" and stops, instead of showing your whole library. With [multi-instance sync](multi-instance-sync.md), the playlist file is chosen on each device: it is never shared.
+
 ### What Gets Filtered
 
 When a TV show smart playlist is active:

@@ -527,8 +527,16 @@ PROP_SYNC_WAITING = "EasyTV.Sync.Waiting"
 # separated), so the window can wait until a switch has taken effect
 PROP_SYNC_BOX = "EasyTV.Sync.Box"
 PROP_SYNC_GROUPS = "EasyTV.Sync.Groups"
+# Comma-separated ids of the clones this device has joined.
+PROP_SYNC_CLONES = "EasyTV.Sync.Clones"
+# "true" once the service has done its first clone check; until then a
+# clone switch is not acted on, so the window does not wait for it.
+PROP_SYNC_CLONES_READY = "EasyTV.Sync.ClonesReady"
 # Background check of the synced settings: every 600 ticks of 100 ms (60 s)
 SETTINGS_SYNC_INTERVAL_TICKS = 600
+# How often the service looks for edits in shared clones' settings files
+# (ticks of 100 ms). A look is one stat() per shared clone.
+CLONE_WATCH_INTERVAL_TICKS = 50
 # Put-off applies retried this often before a WARNING is logged
 SETTINGS_DEFERRED_WARN_AFTER = 5
 

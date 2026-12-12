@@ -438,7 +438,8 @@ class ServiceSettings:
     keep_logs: bool = False
 
 
-def init_display_settings(addon: Optional[xbmcaddon.Addon] = None) -> None:
+def init_display_settings(addon: Optional[xbmcaddon.Addon] = None,
+                          clone: bool = False) -> None:
     """
     Initialize display settings with current stored values.
     
@@ -447,6 +448,8 @@ def init_display_settings(addon: Optional[xbmcaddon.Addon] = None) -> None:
     
     Args:
         addon: The addon instance. If None, uses get_addon().
+        clone: True for a clone, whose settings lack the Advanced section's
+            mirror of the playlist name.
     """
     log = _get_log()
     
@@ -484,7 +487,8 @@ def init_display_settings(addon: Optional[xbmcaddon.Addon] = None) -> None:
         display_text = lang(32570)
     show("playlist_file_display", display_text)
     # Mirror to Advanced settings section
-    show("smartplaylist_filter_display", display_text)
+    if not clone:
+        show("smartplaylist_filter_display", display_text)
     
     # Movie playlist file display
     movie_playlist_path = setting('movie_user_playlist_path')

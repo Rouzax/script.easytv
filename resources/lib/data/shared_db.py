@@ -55,6 +55,7 @@ import secrets
 import socket
 import time
 import xml.etree.ElementTree as ET
+from types import MappingProxyType
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -62,6 +63,7 @@ from typing import (
     FrozenSet,
     Generator,
     List,
+    Mapping,
     NamedTuple,
     Optional,
     Sequence,
@@ -85,7 +87,8 @@ from resources.lib.constants import (
     SHARED_DB_CONNECT_TIMEOUT_S,
     SHARED_DB_IO_TIMEOUT_S,
 )
-from resources.lib.data.settings_sync import GROUPS
+from resources.lib.data.clones import clean_name
+from resources.lib.data.settings_sync import GROUPS, is_clone_id
 from resources.lib.utils import get_logger, log_timing
 
 # MySQL error codes for a refused privilege: database access denied (1044),
@@ -111,7 +114,6 @@ _CACHE_COLUMNS: Dict[str, Tuple[str, ...]] = {
 
 log = get_logger('shareddb')
 
-MAX_DEVICE_NAME_CHARS = 64
 _DEFAULT_DEVICE_NAME = 'Kodi'
 
 
@@ -120,15 +122,13 @@ class Device(NamedTuple):
     box_id: str
     name: str
     groups: FrozenSet[str]
+    # Clone id to its cleaned name: the clones this box shares.
+    clones: Mapping[str, str] = MappingProxyType({})
 
 
 def _device_name(fingerprint: Any) -> str:
     """The Kodi device name in a stored fingerprint (``'<name>|<MAC>'``), cleaned."""
-    name = str(fingerprint or '').rsplit('|', 1)[0]
-    # isprintable() is False for control characters and lone surrogates,
-    # which crash Kodi's string API.
-    name = ''.join(c for c in name if c.isprintable()).strip()
-    return name[:MAX_DEVICE_NAME_CHARS] or _DEFAULT_DEVICE_NAME
+    return clean_name(str(fingerprint or '').rsplit('|', 1)[0], _DEFAULT_DEVICE_NAME)
 
 # Window for storing sync revision
 WINDOW = xbmcgui.Window(KODI_HOME_WINDOW_ID)
@@ -935,6 +935,15 @@ class SharedDatabase:
                     PRIMARY KEY (box_id, group_id)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
             """)
+            # The name lets a device list clones it does not have.
+            cursor.execute(f"""
+                CREATE TABLE IF NOT EXISTS {self._table('sync_box_clones')} (
+                    box_id   CHAR(36) NOT NULL,
+                    addon_id VARCHAR(100) NOT NULL,
+                    name     VARCHAR(64),
+                    PRIMARY KEY (box_id, addon_id)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+            """)
             # Not simply 0: an older backup put back over this database can take
             # the counter away and leave the rows, and a change numbered below
             # them would never reach the other boxes.
@@ -1173,13 +1182,32 @@ class SharedDatabase:
         finally:
             cursor.close()
 
+    def set_box_clones(self, box_id: str, clones: Mapping[str, str]) -> None:
+        """Record which clones (id to name) this box shares. Errors propagate."""
+        conn = self._write_connection()
+        cursor = conn.cursor()
+        try:
+            table = self._table('sync_box_clones')
+            cursor.execute(f"DELETE FROM {table} WHERE box_id = %s", (box_id,))
+            for addon_id in sorted(clones):
+                cursor.execute(
+                    f"INSERT INTO {table} (box_id, addon_id, name) VALUES (%s, %s, %s)",
+                    (box_id, addon_id, clean_name(clones[addon_id], addon_id)))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            cursor.close()
+
     def get_devices(self, active_days: int = 30) -> List[Device]:
         """
-        The boxes seen in the last ``active_days`` days, with their groups.
+        The boxes seen in the last ``active_days`` days, with their groups
+        and clones.
 
         Names come from other boxes, so they are cleaned; equal names are
-        numbered in box id order. Unknown groups are left out. Errors
-        propagate.
+        numbered in box id order. Unknown groups and invalid clone ids are
+        left out. Errors propagate.
         """
         conn = self._get_connection()
         conn.commit()
@@ -1191,6 +1219,10 @@ class SharedDatabase:
                 " WHERE b.last_seen > CURRENT_TIMESTAMP(3) - INTERVAL %s DAY"
                 " ORDER BY b.box_id", (active_days,))
             rows = cursor.fetchall()
+            cursor.execute(
+                f"SELECT box_id, addon_id, name FROM {self._table('sync_box_clones')}"
+                " ORDER BY box_id, addon_id")
+            clone_rows = cursor.fetchall()
         finally:
             cursor.close()
         names: Dict[str, str] = {}
@@ -1200,12 +1232,17 @@ class SharedDatabase:
             groups.setdefault(box_id, set())
             if group in GROUPS:
                 groups[box_id].add(group)
+        clones: Dict[str, Dict[str, str]] = {}
+        for box_id, addon_id, name in clone_rows:
+            if box_id in names and is_clone_id(addon_id):
+                clones.setdefault(box_id, {})[addon_id] = clean_name(str(name or ''), addon_id)
         seen: Dict[str, int] = {}
         devices: List[Device] = []
         for box_id, name in names.items():
             seen[name] = seen.get(name, 0) + 1
             shown = name if seen[name] == 1 else f"{name} ({seen[name]})"
-            devices.append(Device(str(box_id), shown, frozenset(groups[box_id])))
+            devices.append(Device(str(box_id), shown, frozenset(groups[box_id]),
+                                  MappingProxyType(clones.get(box_id, {}))))
         return devices
 
     def _cache_table(self, table: str) -> str:
@@ -2202,6 +2239,7 @@ class SharedDatabase:
                 cursor.execute(f"DELETE FROM {self._table('shared_settings')}")
                 cursor.execute(f"DELETE FROM {self._table('sync_boxes')}")
                 cursor.execute(f"DELETE FROM {self._table('sync_box_groups')}")
+                cursor.execute(f"DELETE FROM {self._table('sync_box_clones')}")
                 cursor.execute(f"""
                     INSERT INTO {self._table('sync_metadata')} (key_name, str_value)
                     VALUES ('epoch', %s) ON DUPLICATE KEY UPDATE str_value = VALUES(str_value)
