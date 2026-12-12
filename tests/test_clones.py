@@ -12,12 +12,17 @@ _MAIN = '''<?xml version="1.0" encoding="UTF-8"?>
 '''
 
 
-def _addon(root, folder, addon_id=None, name='Kids', version='1.12.0', text=None):
+def _addon(root, folder, addon_id=None, name='Kids', version='1.12.0', text=None,
+           easytv=True):
     path = os.path.join(root, folder)
     os.makedirs(path, exist_ok=True)
     with open(os.path.join(path, 'addon.xml'), 'w', encoding='utf-8') as f:
         f.write(text if text is not None
                 else _MAIN.format(id=addon_id or folder, name=name, version=version))
+    if easytv:
+        # Every clone carries EasyTV's own code.
+        os.makedirs(os.path.join(path, 'resources', 'lib'), exist_ok=True)
+        open(os.path.join(path, 'resources', 'lib', 'utils.py'), 'w').close()
     return path
 
 
@@ -113,3 +118,11 @@ def test_every_clone_name_gives_a_valid_id(name):
 def test_clone_suffix_keeps_plain_names():
     assert clones.clone_suffix("Season Premiere") == "season_premiere"
     assert clones.clone_suffix("!!!") == "clone"
+
+
+def test_other_addon_with_a_clone_like_id_is_not_a_clone(tmp_path):
+    root = str(tmp_path)
+    _addon(root, 'script.easytv.kids')
+    _addon(root, 'script.easytv.testhelper', name='EasyTV test helper', easytv=False)
+    assert [c.addon_id for c in clones.installed_clones(root)] == ['script.easytv.kids']
+    assert clones.read_clone('script.easytv.testhelper', root) is None

@@ -77,7 +77,12 @@ def read_clone(addon_id: str, addons_dir: Optional[str] = None) -> Optional[Clon
     """The clone in its folder; None when missing, unreadable or not that clone."""
     if not is_clone_id(addon_id):
         return None
-    path = os.path.join(addons_dir or _addons_dir(), addon_id, 'addon.xml')
+    folder = os.path.join(addons_dir or _addons_dir(), addon_id)
+    # Other add-ons can have an id like a clone's; only a clone carries
+    # EasyTV's own code.
+    if not os.path.isfile(os.path.join(folder, 'resources', 'lib', 'utils.py')):
+        return None
+    path = os.path.join(folder, 'addon.xml')
     try:
         root = ET.parse(path).getroot()
     except (OSError, ET.ParseError):
