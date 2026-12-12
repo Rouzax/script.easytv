@@ -1791,7 +1791,7 @@ msgid "Pre-set genres"
 msgstr ""
 
 msgctxt "#32858"
-msgid "Select a group to see what it changes before you turn it on or off."
+msgid "Select a group or an EasyTV copy to see what it changes before you turn it on or off."
 msgstr ""
 
 msgctxt "#32859"
@@ -2000,4 +2000,36 @@ msgstr ""
 
 msgctxt "#32910"
 msgid "No smart playlist is chosen on this device yet. Choose one in the settings, under Shows filter."
+msgstr ""
+
+msgctxt "#32911"
+msgid "Show the episode list, play a random playlist, or ask"
+msgstr ""
+
+msgctxt "#32912"
+msgid "All of this copy's settings, except playlist files, its icon and debug logging"
+msgstr ""
+
+msgctxt "#32913"
+msgid "Update first"
+msgstr ""
+
+msgctxt "#32914"
+msgid "Disabled"
+msgstr ""
+
+msgctxt "#32915"
+msgid "This copy is from another EasyTV version. Open it once and choose Update. Until then it doesn't send or receive settings."
+msgstr ""
+
+msgctxt "#32916"
+msgid "This copy is disabled in Kodi. Enable it under Add-ons. Until then it doesn't send or receive settings."
+msgstr ""
+
+msgctxt "#32917"
+msgid "Your other devices already share this copy. Turning this on changes the settings below on this device. After that, a change on one device reaches the others."
+msgstr ""
+
+msgctxt "#32918"
+msgid "No other device shares this copy. This device's settings become the shared ones for every device that has a copy with the same name."
 msgstr ""

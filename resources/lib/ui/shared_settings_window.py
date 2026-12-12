@@ -7,16 +7,18 @@
 #  See LICENSE.txt for more information.
 #
 """
-The Shared settings window: which groups of settings this device shares with
-the other devices on the same shared database.
+The Shared settings window: which groups of settings, and which EasyTV
+clones, this device shares with the other devices on the same shared
+database.
 
-It only writes the group switches. The service sees the settings change,
-joins or leaves the group, and publishes the result on the Home window.
+It only writes the switches: a group's own setting, or the main add-on's
+list of shared clones. The service sees the settings change, joins or
+leaves, and publishes the result on the Home window.
 
 Logging:
     Logger: 'ui' (via get_logger)
     Key events:
-        - settings_sync.switch (INFO): The user switched a group on or off
+        - settings_sync.switch (INFO): The user switched a group or clone on or off
         - settings_sync.switch_slow (WARNING): The service did not answer in time
     See LOGGING.md for full guidelines.
 """
@@ -34,25 +36,41 @@ from resources.lib import ui
 from resources.lib.constants import (
     ACTION_NAV_BACK,
     ACTION_PREVIOUS_MENU,
+    DEFAULT_ADDON_ID,
     KODI_HOME_WINDOW_ID,
     PROP_SYNC_BOX,
     PROP_SYNC_CHECKED,
+    PROP_SYNC_CLONES,
     PROP_SYNC_GROUPS,
     PROP_SYNC_STATE,
     PROP_SYNC_WAITING,
 )
-from resources.lib.data.settings_sync import GROUP_SWITCHES, GROUPS, active_groups
+from resources.lib.data.clones import READY, availability, installed_clones
+from resources.lib.data.settings_sync import (
+    CLONE_KEYS,
+    GROUP_NAME_IDS,
+    GROUP_SWITCHES,
+    GROUPS,
+    SETTING_SHARED_CLONES,
+    TRACKING,
+    active_groups,
+    is_clone_id,
+    shared_clone_ids,
+    shared_clones_value,
+)
 from resources.lib.data.shared_db import Device
 from resources.lib.data.shared_settings_view import (
     SettingLabels,
     load_labels,
     read_devices,
-    read_group,
+    read_rows,
 )
 from resources.lib.ui.dialogs import _dialog_script_path
 from resources.lib.ui.shared_settings_model import (
     Change,
     change_for,
+    clone_change,
+    clone_rows,
     group_rows,
     shared_elsewhere,
     status_line,
@@ -82,6 +100,11 @@ _RECOVER_EVERY = 5
 
 def _home() -> xbmcgui.Window:
     return xbmcgui.Window(KODI_HOME_WINDOW_ID)
+
+
+def _main_version() -> str:
+    """A clone is synced only on the main add-on's own version."""
+    return xbmcaddon.Addon().getAddonInfo('version')
 
 
 def _label_button(window: xbmcgui.WindowXMLDialog, control: int, label: str) -> None:
@@ -137,21 +160,21 @@ def _ask(change: Change) -> bool:
     return confirmed
 
 
-def _wait_for_service(group: str, shared: bool) -> None:
+def _wait_for_service(name: str, shared: bool, prop: str = PROP_SYNC_GROUPS) -> None:
     """
-    Wait until the service joined or left the group.
+    Wait until the service joined or left the group or clone.
 
-    Joining writes the shared values to this device's settings. A second
+    Joining writes the shared values to that add-on's settings. A second
     switch written meanwhile would save an older copy of them back.
     """
     waited = 0
     while waited < JOIN_WAIT_MS:
-        if (group in _home().getProperty(PROP_SYNC_GROUPS).split(',')) == shared:
+        if (name in _home().getProperty(prop).split(',')) == shared:
             return
         xbmc.sleep(_JOIN_POLL_MS)
         waited += _JOIN_POLL_MS
     log.warning("Setting group not updated yet", event="settings_sync.switch_slow",
-                group=group, waited_ms=waited)
+                group=name, waited_ms=waited)
 
 
 def change_group(group: str, labels: Dict[str, SettingLabels],
@@ -163,10 +186,14 @@ def change_group(group: str, labels: Dict[str, SettingLabels],
     """
     addon = fresh_addon()
     devices = read_devices()
-    elsewhere = shared_elsewhere(group, devices or [], _home().getProperty(PROP_SYNC_BOX))
-    change = change_for(group, active_groups(addon),
-                        read_group(group) if devices is not None else None, elsewhere,
-                        {key: addon.getSetting(key) for key in GROUPS[group]}, labels, lang)
+    keys = GROUPS[group]
+    change = change_for(
+        lang(GROUP_NAME_IDS[group]), keys,
+        read_rows(DEFAULT_ADDON_ID, keys) if devices is not None else None,
+        {key: addon.getSetting(key) for key in keys}, labels, lang,
+        is_on=group in active_groups(addon),
+        elsewhere=shared_elsewhere(group, devices or [], _home().getProperty(PROP_SYNC_BOX)),
+        always_on=group == TRACKING)
     if not _ask(change) or change.turn_on is None:
         return
     fresh_addon().setSetting(GROUP_SWITCHES[group], 'true' if change.turn_on else 'false')
@@ -176,10 +203,47 @@ def change_group(group: str, labels: Dict[str, SettingLabels],
     _wait_for_service(group, change.turn_on)
 
 
+def change_clone(addon_id: str, name: str, labels: Dict[str, SettingLabels],
+                 on_switch: Callable[[], None] = lambda: None) -> None:
+    """
+    Show what sharing a clone does, and do it when confirmed.
+
+    A clone that cannot be synced now is not read: a disabled clone's
+    settings may be missing, and an outdated one's may not match its keys.
+    """
+    reason = availability(addon_id, _main_version())
+    is_on = addon_id in shared_clone_ids(fresh_addon())
+    shared = local = None
+    elsewhere = False
+    if reason == READY:
+        devices = read_devices()
+        clone = fresh_addon(addon_id)
+        local = {key: clone.getSetting(key) for key in CLONE_KEYS}
+        if devices is not None:
+            shared = read_rows(addon_id, CLONE_KEYS)
+            elsewhere = shared_elsewhere(addon_id, devices, _home().getProperty(PROP_SYNC_BOX))
+    change = clone_change(name, reason, is_on, shared, elsewhere, local or {}, labels, lang)
+    if not _ask(change) or change.turn_on is None:
+        return
+    # Clones uninstalled since are dropped: nothing could sync them.
+    installed = {clone.addon_id for clone in installed_clones()}
+    ids = set(shared_clone_ids(fresh_addon())) & installed
+    if change.turn_on:
+        ids.add(addon_id)
+    else:
+        ids.discard(addon_id)
+    fresh_addon().setSetting(SETTING_SHARED_CLONES, shared_clones_value(ids))
+    log.info("Setting group switched", event="settings_sync.switch",
+             addon_id=addon_id, on=change.turn_on)
+    on_switch()
+    _wait_for_service(addon_id, change.turn_on, PROP_SYNC_CLONES)
+
+
 class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
-    """Lists the groups; selecting one shows what it does and offers the switch."""
+    """Lists the groups and clones; selecting one shows what it does and offers the switch."""
 
     labels: Dict[str, SettingLabels]
+    clone_labels: Dict[str, SettingLabels] = {}
     _filled = False
     _reachable = True
     _switching = False
@@ -238,20 +302,26 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
             int(home.getProperty(PROP_SYNC_WAITING) or 0), self._reachable, lang))
 
     def _show(self, devices: Optional[List[Device]]) -> None:
-        rows = cast(xbmcgui.ControlList, self.getControl(LIST))
-        position = max(rows.getSelectedPosition(), 0)
+        position = max(cast(xbmcgui.ControlList, self.getControl(LIST)).getSelectedPosition(), 0)
+        addon = fresh_addon()
+        this_box = _home().getProperty(PROP_SYNC_BOX)
+        clones = installed_clones()
+        version = _main_version() if clones else ''
+        rows = group_rows(active_groups(addon), devices, this_box, self.labels, lang)
+        rows += clone_rows(clones, {c.addon_id: availability(c.addon_id, version) for c in clones},
+                           shared_clone_ids(addon), devices, this_box, lang)
         items = []
-        for row in group_rows(active_groups(fresh_addon()), devices,
-                              _home().getProperty(PROP_SYNC_BOX), self.labels, lang):
+        for row in rows:
             item = xbmcgui.ListItem(row.name)
             item.setProperty('group', row.group)
             item.setProperty('state', row.state)
             item.setProperty('settings', row.settings)
             item.setProperty('others', row.others)
             items.append(item)
-        rows.reset()
-        rows.addItems(items)
-        rows.selectItem(position)
+        control = cast(xbmcgui.ControlList, self.getControl(LIST))
+        control.reset()
+        control.addItems(items)
+        control.selectItem(position)
         self.update_status()
 
     def onClick(self, controlId: int) -> None:
@@ -263,9 +333,15 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
 
     def _change_selected(self) -> None:
         item = cast(xbmcgui.ControlList, self.getControl(LIST)).getSelectedItem()
+        name = item.getProperty('group')
+
+        def busy() -> None:
+            self._set_switching(True)
         try:
-            change_group(item.getProperty('group'), self.labels,
-                         on_switch=lambda: self._set_switching(True))
+            if is_clone_id(name):
+                change_clone(name, item.getLabel(), self.clone_labels, on_switch=busy)
+            else:
+                change_group(name, self.labels, on_switch=busy)
         finally:
             self._switching = False
         # Joining the Look group can change the theme.
@@ -289,10 +365,13 @@ def _follow_status(window: SharedSettingsWindow, closed: threading.Event) -> Non
 
 def show_shared_settings() -> None:
     """Show the window until the user closes it."""
-    settings_xml = os.path.join(
-        xbmcaddon.Addon().getAddonInfo('path'), 'resources', 'settings.xml')
+    resources = os.path.join(xbmcaddon.Addon().getAddonInfo('path'), 'resources')
     window = SharedSettingsWindow(_XML, _dialog_script_path(None), "Default", "1080i")
-    window.labels = load_labels(settings_xml, lang)
+    window.labels = load_labels(os.path.join(resources, 'settings.xml'), lang)
+    # Every clone has this file's settings: the main add-on's copy of it
+    # is the one its clones are made from.
+    window.clone_labels = load_labels(os.path.join(resources, 'settings_clone.xml'), lang,
+                                      CLONE_KEYS)
     window.setProperty('EasyTV.Shared.Heading', lang(32830))
     window.setProperty('EasyTV.Shared.Intro', lang(32858))
     ui.publish_theme()

@@ -10,6 +10,7 @@ import pytest
 
 from resources.lib.data import settings_sync as ss
 from resources.lib.data import shared_settings_view as view
+from resources.lib.data.clones import Clone
 from resources.lib.data.shared_db import Device
 from resources.lib.ui import shared_settings_model as model
 from resources.lib.ui import shared_settings_window as win
@@ -25,11 +26,13 @@ def text(string_id: int) -> str:
 
 
 LABELS = view.load_labels(str(_ROOT / "resources/settings.xml"), text)
+CLONE_LABELS = view.load_labels(str(_ROOT / "resources/settings_clone.xml"), text, ss.CLONE_KEYS)
 ME, DEN, BED = "box-me", "box-den", "box-bed"
+KIDS, NEWS = "script.easytv.kids", "script.easytv.news"
 
 
-def _device(box_id, name, *groups):
-    return Device(box_id, name, frozenset(groups))
+def _device(box_id, name, *groups, clones=None):
+    return Device(box_id, name, frozenset(groups), clones or {})
 
 
 # --- labels -----------------------------------------------------------------
@@ -94,29 +97,31 @@ LOCAL = {"theme": "0", "view_style": "1", "sort_by": "1", "sort_reverse": "false
 
 def test_preview_lists_only_differences_with_option_labels():
     shared = {"theme": ("3", 5), "view_style": ("1", 6), "sort_reverse": ("true", 7)}
-    assert model.preview("look", shared, LOCAL, LABELS, text) == [
+    assert model.preview(ss.GROUPS["look"], shared, LOCAL, LABELS, text) == [
         model.ChangeLine("Theme", "Golden Hour", "Nightfall"),
         model.ChangeLine("Reverse sort order", "Off", "On")]
 
 
 def test_preview_skips_invalid_rows():
     shared = {"theme": ("9", 5), "window_length": ("0", 6), "sort_by": (None, 7)}
-    assert model.preview("look", shared, LOCAL, LABELS, text) == []
+    assert model.preview(ss.GROUPS["look"], shared, LOCAL, LABELS, text) == []
 
 
 def test_preview_says_what_changes_in_a_show_list():
-    line, = model.preview("filter", {"selection": ("{'1': 'A', '3': 'C', '4': 'D'}", 5)},
+    line, = model.preview(ss.GROUPS["filter"], {"selection": ("{'1': 'A', '3': 'C', '4': 'D'}", 5)},
                           {"selection": "{'1': 'A', '2': 'B'}"}, LABELS, text)
     assert line.before == "2 shows"
     assert line.after == "3 shows (2 added, 1 removed)"
 
 
 def test_preview_ignores_settings_of_other_groups():
-    assert model.preview("look", {"length": ("9", 5)}, LOCAL, LABELS, text) == []
+    assert model.preview(ss.GROUPS["look"], {"length": ("9", 5)}, LOCAL, LABELS, text) == []
 
 
 def _change(group="look", active=("tracking",), shared=None, local=LOCAL, elsewhere=True):
-    return model.change_for(group, list(active), shared, elsewhere, local, LABELS, text)
+    return model.change_for(text(ss.GROUP_NAME_IDS[group]), ss.GROUPS[group], shared, local,
+                            LABELS, text, is_on=group in active, elsewhere=elsewhere,
+                            always_on=group == ss.TRACKING)
 
 
 def test_turning_on_shows_the_differences():
@@ -197,7 +202,7 @@ def _storage(monkeypatch, db):
 
 def test_reads_return_none_when_the_database_is_unreachable(monkeypatch):
     monkeypatch.setattr(view, "get_storage", MagicMock())  # fell back to local storage
-    assert view.read_devices() is None and view.read_group("look") is None
+    assert view.read_devices() is None and view.read_rows("script.easytv", ["theme"]) is None
     db = MagicMock()
     db.is_available.return_value = False
     _storage(monkeypatch, db)
@@ -205,7 +210,7 @@ def test_reads_return_none_when_the_database_is_unreachable(monkeypatch):
     db.is_available.return_value = True
     db.get_devices.side_effect = OSError("gone")
     db.get_setting_rows.side_effect = OSError("gone")
-    assert view.read_devices() is None and view.read_group("look") is None
+    assert view.read_devices() is None and view.read_rows("script.easytv", ["theme"]) is None
 
 
 def test_a_failed_read_does_not_keep_the_local_fallback(monkeypatch):
@@ -222,12 +227,12 @@ def test_a_failed_read_does_not_keep_the_local_fallback(monkeypatch):
     reset.assert_not_called()
 
 
-def test_read_group_asks_for_the_groups_settings(monkeypatch):
+def test_read_rows_asks_for_the_addons_settings(monkeypatch):
     db = MagicMock()
     db.get_setting_rows.return_value = {"theme": ("1", 3)}
     _storage(monkeypatch, db)
-    assert view.read_group("look") == {"theme": ("1", 3)}
-    db.get_setting_rows.assert_called_once_with("script.easytv", ss.GROUPS["look"], 0)
+    assert view.read_rows(KIDS, ss.CLONE_KEYS) == {"theme": ("1", 3)}
+    db.get_setting_rows.assert_called_once_with(KIDS, ss.CLONE_KEYS, 0)
 
 
 # --- the window -------------------------------------------------------------
@@ -243,14 +248,25 @@ class _Kodi:
         self.devices = [_device(DEN, "Den", "tracking", "look")]
         self.writes = []
         self.shown = []
+        self.clones = []
+        self.avail = {}
+        self.clone_settings = {}
+        self.clone_shared = {}
+        self.clone_reads = []
         self.confirm = True
         self.service_joins = True
         home = MagicMock()
         home.getProperty.side_effect = lambda k: self.home.get(k, "")
         monkeypatch.setattr(win.xbmcgui, "Window", lambda _id: home)
-        monkeypatch.setattr(win, "fresh_addon", lambda *_a: self._addon())
+        monkeypatch.setattr(win, "fresh_addon",
+                            lambda addon_id=None: self._clone(addon_id) if addon_id else self._addon())
         monkeypatch.setattr(win, "lang", text)
-        monkeypatch.setattr(win, "read_group", lambda _g: self.shared)
+        monkeypatch.setattr(win, "read_rows", lambda addon_id, _keys: (
+            self.shared if addon_id == "script.easytv" else self.clone_shared.get(addon_id, {})))
+        monkeypatch.setattr(win, "installed_clones", lambda: list(self.clones))
+        monkeypatch.setattr(win, "availability",
+                            lambda addon_id, _version: self.avail.get(addon_id, "ready"))
+        monkeypatch.setattr(win, "_main_version", lambda: "1.12.0")
         monkeypatch.setattr(win, "read_devices", lambda: self.devices)
         monkeypatch.setattr(win, "_ask", self._ask)
         self.slept = 0
@@ -272,8 +288,22 @@ class _Kodi:
             self.settings[key] = value
             if self.service_joins:
                 self.home["EasyTV.Sync.Groups"] = ",".join(ss.active_groups(self._addon()))
+                self.home["EasyTV.Sync.Clones"] = ",".join(ss.shared_clone_ids(self._addon()))
         addon.setSetting.side_effect = write
         return addon
+
+    def _clone(self, addon_id):
+        addon = MagicMock()
+
+        def read(key):
+            self.clone_reads.append((addon_id, key))
+            return self.clone_settings.get(addon_id, {}).get(key, "")
+        addon.getSetting.side_effect = read
+        return addon
+
+    def add_clone(self, addon_id, name, **settings):
+        self.clones.append(Clone(addon_id, name, "1.12.0"))
+        self.clone_settings[addon_id] = dict(LOCAL, **settings)
 
 
 @pytest.fixture
@@ -447,3 +477,185 @@ def test_mode_closes_open_dialogs_first_and_reopens_the_settings(monkeypatch):
     main._handle_special_modes("shared_settings", addon, MagicMock())
     assert order[0] == "Dialog.Close(all,true)" and order[1] == "window"
     assert "Addon.OpenSettings(script.easytv)" in order[2]
+
+
+# --- clones -----------------------------------------------------------------
+
+def _clone_rows(avail=None, shared=(), devices=(), clones=None):
+    clones = clones or [Clone(KIDS, "Kids", "1.12.0"), Clone(NEWS, "News", "1.12.0")]
+    return model.clone_rows(clones, avail or {}, list(shared),
+                            None if devices is None else list(devices), ME, text)
+
+
+def test_launch_group_row_says_what_it_does():
+    rows = model.group_rows(["tracking"], [], ME, LABELS, text)
+    launch = next(r for r in rows if r.group == "launch")
+    assert launch.name == "When I open EasyTV"
+    assert launch.settings == "Show the episode list, play a random playlist, or ask"
+
+
+def test_clone_rows_show_name_state_and_what_they_share():
+    rows = _clone_rows(shared=[KIDS])
+    assert [(r.group, r.name, r.state) for r in rows] == [(KIDS, "Kids", "On"), (NEWS, "News", "Off")]
+    assert rows[0].settings == "All of this copy's settings, except playlist files, its icon and debug logging"
+
+
+def test_clone_row_names_other_devices():
+    devices = [_device(DEN, "Den", "tracking", clones={KIDS: "Kids"}),
+               _device(ME, "Here", "tracking", clones={KIDS: "Kids"})]
+    rows = _clone_rows(devices=devices)
+    assert rows[0].others == "Also on: Den"
+    assert rows[1].others == "No other device shares this"
+    assert {r.others for r in _clone_rows(devices=None)} == {""}
+
+
+def test_clone_that_is_not_ready_says_why():
+    rows = _clone_rows(avail={KIDS: "other_version", NEWS: "disabled"}, shared=[KIDS])
+    assert [r.state for r in rows] == ["Update first", "Disabled"]
+
+
+def test_shared_elsewhere_looks_at_groups_and_clones():
+    devices = [_device(DEN, "Den", "look", clones={KIDS: "Kids"})]
+    assert model.shared_elsewhere("look", devices, ME) is True
+    assert model.shared_elsewhere(KIDS, devices, ME) is True
+    assert model.shared_elsewhere(NEWS, devices, ME) is False
+
+
+def _clone_change(reason="ready", is_on=False, shared=None, elsewhere=True, local=LOCAL):
+    return model.clone_change("Kids", reason, is_on, shared, elsewhere, local, CLONE_LABELS, text)
+
+
+def test_preview_says_other_devices_share_the_clone():
+    change = _clone_change(shared={"theme": ("3", 5)})
+    assert change.heading == "Kids" and change.turn_on is True
+    assert change.message.startswith("Your other devices already share this copy.")
+    assert change.lines == [model.ChangeLine("Theme", "Golden Hour", "Nightfall")]
+
+
+def test_clone_preview_lists_only_differences():
+    change = _clone_change(shared={"theme": ("0", 5), "sort_reverse": ("true", 6),
+                                   "length": ("bad", 7)})
+    assert [line.name for line in change.lines] == ["Reverse sort order"]
+
+
+def test_clone_nobody_shares_yet_offers_to_seed():
+    change = _clone_change(shared={}, elsewhere=False)
+    assert change.message.startswith("No other device shares this copy.")
+    assert change.turn_on is True and change.lines
+
+
+def test_clone_that_is_not_ready_offers_no_turn_on():
+    for reason, start in (("other_version", "This copy is from another EasyTV version."),
+                          ("disabled", "This copy is disabled in Kodi.")):
+        change = _clone_change(reason, local={})
+        assert change.message.startswith(start)
+        assert change.turn_on is None and change.lines == []
+
+
+def test_shared_clone_that_is_not_ready_can_be_turned_off():
+    change = _clone_change("disabled", is_on=True, local={})
+    assert change.turn_on is False and change.action == "Turn off"
+
+
+def test_clone_without_database_offers_no_turn_on():
+    assert _clone_change(shared=None).turn_on is None
+    assert _clone_change(is_on=True, shared=None).turn_on is None
+
+
+def test_window_without_clones_is_unchanged(kodi):
+    window = _window(kodi)
+    window.onInit()
+    items = window.getControl(win.LIST).addItems.call_args.args[0]
+    assert len(items) == len(ss.GROUPS)
+
+
+def test_clones_are_listed_after_the_groups(kodi, monkeypatch):
+    added = []
+    monkeypatch.setattr(win.xbmcgui, "ListItem", lambda name: _item(added, name))
+    kodi.add_clone(KIDS, "Kids")
+    window = _window(kodi)
+    window.onInit()
+    names = [i.name for i in added[-(len(ss.GROUPS) + 1):]]
+    assert names[-1] == "Kids" and names[:-1] == [text(ss.GROUP_NAME_IDS[g]) for g in ss.GROUPS]
+    assert added[-1].props["group"] == KIDS
+
+
+def _item(added, name):
+    item = MagicMock()
+    item.name = name
+    item.props = {}
+    item.setProperty.side_effect = item.props.__setitem__
+    added.append(item)
+    return item
+
+
+def _choose_clone(addon_id=KIDS, name="Kids"):
+    return win.change_clone(addon_id, name, CLONE_LABELS)
+
+
+def test_turning_a_clone_on_writes_only_shared_clones(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.clone_shared[KIDS] = {"theme": ("3", 5)}
+    kodi.devices = [_device(DEN, "Den", "tracking", clones={KIDS: "Kids"})]
+    _choose_clone()
+    assert kodi.shown[0].lines == [model.ChangeLine("Theme", "Golden Hour", "Nightfall")]
+    assert kodi.writes == [("shared_clones", '["script.easytv.kids"]')]
+
+
+def test_turning_one_clone_off_keeps_the_others(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.add_clone(NEWS, "News")
+    kodi.settings["shared_clones"] = '["script.easytv.kids", "script.easytv.news"]'
+    _choose_clone()
+    assert kodi.shown[0].turn_on is False
+    assert kodi.writes == [("shared_clones", '["script.easytv.news"]')]
+
+
+def test_turning_on_drops_clones_no_longer_installed(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.settings["shared_clones"] = '["script.easytv.gone"]'
+    _choose_clone()
+    assert kodi.writes == [("shared_clones", '["script.easytv.kids"]')]
+
+
+def test_disabled_clone_settings_are_not_read(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.avail[KIDS] = "disabled"
+    _choose_clone()
+    assert kodi.clone_reads == []
+    assert kodi.shown[0].turn_on is None and kodi.writes == []
+
+
+def test_clone_cancel_writes_nothing(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.confirm = False
+    _choose_clone()
+    assert kodi.writes == []
+
+
+def test_window_waits_for_the_clone_to_join(kodi):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.service_joins = False
+    done_after = 400
+    real = kodi._sleep
+
+    def sleep(ms):
+        real(ms)
+        if kodi.slept >= done_after:
+            kodi.home["EasyTV.Sync.Clones"] = KIDS
+    win.xbmc.sleep = sleep
+    _choose_clone()
+    assert done_after <= kodi.slept < win.JOIN_WAIT_MS
+
+
+def test_selecting_a_clone_row_opens_the_clone_change(kodi, monkeypatch):
+    monkeypatch.setattr(win.ui, "publish_theme", lambda: None)
+    kodi.add_clone(KIDS, "Kids")
+    window = _window(kodi)
+    window.clone_labels = CLONE_LABELS
+    window.onInit()
+    selected = window.getControl(win.LIST).getSelectedItem.return_value
+    selected.getProperty.side_effect = lambda k: {"group": KIDS}.get(k, "")
+    selected.getLabel.return_value = "Kids"
+    window.onClick(win.LIST)
+    assert kodi.shown[-1].heading == "Kids"
