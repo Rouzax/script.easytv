@@ -91,7 +91,11 @@ def _read(what: str, query: Callable[[Any], Any]) -> Any:
             return None
         if not storage.db.is_available():
             return None
-        return query(storage.db)
+        try:
+            return query(storage.db)
+        finally:
+            # The window keeps this connection while its dialogs are open.
+            storage.db.end_read()
     except Exception as e:
         log.warning("Shared settings could not be read",
                     event="settings_sync.view_error", read=what, error=str(e))

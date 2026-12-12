@@ -2342,6 +2342,17 @@ class SharedDatabase:
     # Lifecycle
     # =========================================================================
     
+    def end_read(self) -> None:
+        """
+        End the open read transaction, keeping the connection.
+
+        Reads start a fresh one and leave it open. A script that keeps its
+        connection while a dialog waits for the user would hold that read
+        view, and old row versions with it, on the shared server.
+        """
+        if self._conn is not None:
+            self._conn.commit()
+
     def close(self) -> None:
         """Close the database connection."""
         if self._conn is not None:

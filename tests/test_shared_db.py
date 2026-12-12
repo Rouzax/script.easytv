@@ -1197,6 +1197,17 @@ class TestSettingsTables:
             call(db)
             assert order[0] == "COMMIT" and order[1].startswith("SELECT")
 
+    def test_end_read_ends_the_transaction(self):
+        # A window that keeps its connection while a dialog is open would
+        # otherwise keep its read view open on the shared server.
+        db, conn, cursor = _settings_db()
+        db._conn = conn
+        conn.commit.reset_mock()
+        db.end_read()
+        conn.commit.assert_called_once()
+        db._conn = None
+        db.end_read()
+
     def test_get_setting_rows_filters_by_rev(self):
         db, conn, cursor = _settings_db()
         cursor.fetchall.return_value = [("random_order_shows", "{}", 12)]

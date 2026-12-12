@@ -229,6 +229,18 @@ def test_a_failed_read_does_not_keep_the_local_fallback(monkeypatch):
     reset.assert_not_called()
 
 
+def test_a_window_read_ends_its_transaction(monkeypatch):
+    db = MagicMock()
+    order = []
+    db.get_setting_rows.side_effect = lambda *a: order.append("read") or {}
+    db.get_devices.side_effect = lambda: order.append("read") or []
+    db.end_read.side_effect = lambda: order.append("end")
+    _storage(monkeypatch, db)
+    view.read_rows(KIDS, ss.CLONE_KEYS)
+    view.read_devices()
+    assert order == ["read", "end", "read", "end"]
+
+
 def test_read_rows_asks_for_the_addons_settings(monkeypatch):
     db = MagicMock()
     db.get_setting_rows.return_value = {"theme": ("1", 3)}
