@@ -50,6 +50,7 @@ from resources.lib.constants import (
     LOG_MAX_VALUE_LENGTH,
     LOG_TIMESTAMP_FORMAT,
     LOG_TIMESTAMP_TRIM,
+    PROP_CLONE_RUNNING_PREFIX,
     PROP_SERVICE_HEARTBEAT,
     PROP_SERVICE_RUNNING,
     VERSION_PRERELEASE_ALPHA,
@@ -1426,6 +1427,29 @@ def parse_lastplayed_date(date_string: str) -> float:
         return time.mktime(dt.timetuple())
     except (ValueError, TypeError):
         return 0.0
+
+
+@contextmanager
+def clone_running(addon_id: str) -> Generator[None, None, None]:
+    """
+    Mark a clone's script as running, so an update does not swap its files.
+
+    Lives here, not with the install code, because every open of EasyTV
+    enters it and must not load that code.
+    """
+    mark = addon_id != DEFAULT_ADDON_ID
+    if mark:
+        xbmcgui.Window(KODI_HOME_WINDOW_ID).setProperty(PROP_CLONE_RUNNING_PREFIX + addon_id,
+                                                        'true')
+    try:
+        yield
+    finally:
+        if mark:
+            xbmcgui.Window(KODI_HOME_WINDOW_ID).clearProperty(PROP_CLONE_RUNNING_PREFIX + addon_id)
+
+
+def is_clone_running(addon_id: str) -> bool:
+    return bool(xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(PROP_CLONE_RUNNING_PREFIX + addon_id))
 
 
 @contextmanager

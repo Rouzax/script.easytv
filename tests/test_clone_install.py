@@ -376,11 +376,12 @@ def test_failed_update_keeps_the_old_clone(kodi):
 
 
 def test_running_marker_is_set_while_a_clone_runs(kodi):
-    with ci.clone_running(CLONE_ID):
-        assert ci.is_clone_running(CLONE_ID)
-    assert not ci.is_clone_running(CLONE_ID)
-    with ci.clone_running(MAIN):
-        assert not ci.is_clone_running(MAIN)
+    from resources.lib.utils import clone_running, is_clone_running
+    with clone_running(CLONE_ID):
+        assert is_clone_running(CLONE_ID)
+    assert not is_clone_running(CLONE_ID)
+    with clone_running(MAIN):
+        assert not is_clone_running(MAIN)
 
 
 # --- ids RunScript cannot pass on ----------------------------------------------

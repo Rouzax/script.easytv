@@ -532,6 +532,9 @@ PROP_SYNC_CLONES = "EasyTV.Sync.Clones"
 # "true" once the service has done its first clone check; until then a
 # clone switch is not acted on, so the window does not wait for it.
 PROP_SYNC_CLONES_READY = "EasyTV.Sync.ClonesReady"
+# Set to "true" + clone id while that clone's script runs, so the Shared
+# settings window does not update it under it.
+PROP_CLONE_RUNNING_PREFIX = "EasyTV.Running."
 # Background check of the synced settings: every 600 ticks of 100 ms (60 s)
 SETTINGS_SYNC_INTERVAL_TICKS = 600
 # How often the service looks for edits in shared clones' settings files

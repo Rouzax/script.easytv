@@ -55,9 +55,9 @@ from resources.lib.playback.random_player import (
     RandomPlaylistConfig,
     build_random_playlist,
 )
-from resources.lib.ui.clone_install import clone_running
 from resources.lib.ui.dialogs import show_confirm, show_playlist_selection
 from resources.lib.utils import (
+    clone_running,
     compare_versions,
     get_bool_setting,
     get_int_setting,

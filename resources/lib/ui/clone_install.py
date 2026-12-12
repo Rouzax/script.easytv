@@ -27,8 +27,7 @@ Logging:
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
-from typing import Iterator, List, Mapping, Tuple
+from typing import List, Mapping, Tuple
 
 import xbmc
 import xbmcaddon
@@ -59,11 +58,10 @@ from resources.lib.data.clones import (
 )
 from resources.lib.data.settings_sync import (
     CLONE_KEYS,
-    is_clone_id,
     shared_clone_ids,
     validate_value,
 )
-from resources.lib.utils import fresh_addon, get_logger, lang
+from resources.lib.utils import fresh_addon, get_logger, is_clone_running, lang
 
 log = get_logger('ui')
 
@@ -163,26 +161,10 @@ def adopt_shared_clone(addon_id: str,
     return stored, failed
 
 
-_RUNNING = 'EasyTV.Running.'
 # The message that a playlist must still be chosen, per playlist setting.
 _NO_PLAYLIST_HERE = {'user_playlist_path': 32932, 'movie_user_playlist_path': 32933}
 
 
-@contextmanager
-def clone_running(addon_id: str) -> Iterator[None]:
-    """Mark a clone's script as running, so it is not updated under it."""
-    mark = is_clone_id(addon_id)
-    if mark:
-        _home().setProperty(_RUNNING + addon_id, 'true')
-    try:
-        yield
-    finally:
-        if mark:
-            _home().clearProperty(_RUNNING + addon_id)
-
-
-def is_clone_running(addon_id: str) -> bool:
-    return bool(_home().getProperty(_RUNNING + addon_id))
 
 
 def _addons() -> str:

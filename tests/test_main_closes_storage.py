@@ -33,7 +33,7 @@ def test_connection_is_closed_however_the_script_ends(monkeypatch, outcome, argv
 def test_a_clone_is_marked_running_until_its_script_ends(monkeypatch, outcome, addon_id,
                                                           marked):
     # An update from the Shared settings window must not swap a running clone.
-    from resources.lib.ui import clone_install
+    from resources.lib import utils
     seen = []
     addon = MagicMock()
     addon.getAddonInfo.side_effect = lambda key: addon_id if key == "id" else "1.0.0"
@@ -47,13 +47,13 @@ def test_a_clone_is_marked_running_until_its_script_ends(monkeypatch, outcome, a
     window.getProperty.side_effect = lambda k: home.get(k, "")
     window.setProperty.side_effect = home.__setitem__
     window.clearProperty.side_effect = lambda k: home.pop(k, None)
-    monkeypatch.setattr(clone_install, "_home", lambda: window)
+    monkeypatch.setattr(utils.xbmcgui, "Window", lambda *_a: window)
 
     def run(*_a):
-        seen.append(clone_install.is_clone_running(addon_id))
+        seen.append(utils.is_clone_running(addon_id))
         if outcome:
             raise outcome
     monkeypatch.setattr(main, "main_entry", run)
     main.main()
     assert seen == [marked]
-    assert not clone_install.is_clone_running(addon_id)
+    assert not utils.is_clone_running(addon_id)
