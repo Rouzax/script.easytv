@@ -37,6 +37,7 @@ class FakeKodi:
         self.waited_for_scan = False
         self.removed_textures = []
         self.messages = []
+        self.progress_texts = []
         self.properties = {}
         (root / 'temp').mkdir()
         shutil.copytree(os.path.join(REPO, 'resources'), self.source / 'resources',
@@ -81,11 +82,12 @@ class FakeKodi:
                 kodi.messages.append(message)
 
         class Progress:
-            def create(self, *args):
-                pass
+            def create(self, heading, message=''):
+                kodi.progress_texts.append(message)
 
-            def update(self, *args):
-                pass
+            def update(self, percent, message=None):
+                if message is not None:
+                    kodi.progress_texts.append(message)
 
             def close(self):
                 pass
@@ -188,6 +190,15 @@ class FakeKodi:
             self._run('update_clone')
         finally:
             sys.path[:] = path
+
+
+def test_create_and_update_show_translated_progress(kodi, monkeypatch):
+    kodi.create(monkeypatch)
+    created = list(kodi.progress_texts)
+    kodi.progress_texts.clear()
+    kodi.update(monkeypatch)
+    assert created and kodi.progress_texts
+    assert all(text.startswith('#') for text in created + kodi.progress_texts)
 
 
 @pytest.fixture

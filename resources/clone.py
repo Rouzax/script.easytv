@@ -127,16 +127,16 @@ def Main() -> None:
 
     # Modal, so it shows on top of everything else.
     progress = xbmcgui.DialogProgress()
-    progress.create("EasyTV", "Creating clone...")
+    progress.create("EasyTV", lang(32940))
     shared: Optional[Shared] = None
     try:
         if can_read:
-            progress.update(5, "Reading shared settings...")
+            progress.update(5, lang(32941))
             shared = read_clone_share(san_name, CLONE_KEYS + CHOICE_KEYS, progress.iscanceled)
         # A removed clone with this id may have left the switch on.
         build_clone(scriptPath, new_path, san_name, clone_name, parent_version,
                     progress=progress.update, before_swap=lambda: release_clone(san_name))
-        progress.update(90, "Registering with Kodi...")
+        progress.update(90, lang(32942))
         enabled = register_clone(san_name, parent_version)
     except CloneBuildError as error:
         progress.close()

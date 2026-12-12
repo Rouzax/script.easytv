@@ -54,7 +54,7 @@ log = get_logger('clone')
 def Main():
     version = xbmcaddon.Addon('script.easytv').getAddonInfo('version')
     progress = xbmcgui.DialogProgress()
-    progress.create("EasyTV", "Updating clone...")
+    progress.create("EasyTV", lang(32943))
     try:
         update_clone(src_path, new_path, san_name, version, progress=progress.update,
                      fallback_name=clone_name)

@@ -2109,3 +2109,19 @@ msgstr ""
 msgctxt "#32939"
 msgid "This copy's name has an unclosed bracket, so Kodi can't start it reliably. Make a copy with another name on the device that shares it."
 msgstr ""
+
+msgctxt "#32940"
+msgid "Creating clone..."
+msgstr ""
+
+msgctxt "#32941"
+msgid "Reading shared settings..."
+msgstr ""
+
+msgctxt "#32942"
+msgid "Registering with Kodi..."
+msgstr ""
+
+msgctxt "#32943"
+msgid "Updating clone..."
+msgstr ""
