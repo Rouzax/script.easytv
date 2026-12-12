@@ -59,6 +59,7 @@ from resources.lib.constants import (
 
 # Singleton addon instance
 _addon: Optional[xbmcaddon.Addon] = None
+_main_addon: Optional[xbmcaddon.Addon] = None
 
 
 def get_addon(addon_id: Optional[str] = None) -> xbmcaddon.Addon:
@@ -177,7 +178,16 @@ def lang(string_id: int, addon_id: Optional[str] = None) -> str:
     Returns:
         The localized string.
     """
-    return get_addon(addon_id).getLocalizedString(string_id)
+    addon = get_addon(addon_id)
+    text = addon.getLocalizedString(string_id)
+    if text or addon.getAddonInfo('id') == 'script.easytv':
+        return text
+    # Kodi loads a new clone's texts only at its next start; until then
+    # the main add-on has the same ones.
+    global _main_addon
+    if _main_addon is None:
+        _main_addon = xbmcaddon.Addon('script.easytv')
+    return _main_addon.getLocalizedString(string_id)
 
 
 def is_clone(addon: "xbmcaddon.Addon") -> bool:

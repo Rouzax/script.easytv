@@ -246,14 +246,6 @@ msgctxt "#32145"
 msgid "That name is in use. Please try another."
 msgstr ""
 
-msgctxt "#32146"
-msgid "Cloning successful."
-msgstr ""
-
-msgctxt "#32147"
-msgid "Restart Kodi for settings labels to appear."
-msgstr ""
-
 msgctxt "#32148"
 msgid "An error occurred while updating the clone."
 msgstr ""
@@ -2036,4 +2028,8 @@ msgstr ""
 
 msgctxt "#32919"
 msgid "EasyTV is still starting on this device, so this takes effect within a minute."
+msgstr ""
+
+msgctxt "#32920"
+msgid "Ready to use. Its settings screen shows its labels after the next Kodi start."
 msgstr ""

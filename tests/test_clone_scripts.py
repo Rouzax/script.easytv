@@ -24,12 +24,13 @@ ICONS = os.path.join(REPO, 'resources', 'icons')
 
 
 class FakeKodi:
-    def __init__(self, root, monkeypatch):
+    def __init__(self, root, monkeypatch, clone_id=CLONE_ID):
+        self.clone_id = clone_id
         self.home = root / 'home'
         self.addons = self.home / 'addons'
         self.source = self.addons / 'script.easytv'
-        self.clone = self.addons / CLONE_ID
-        self.clone_data = root / 'profile' / 'addon_data' / CLONE_ID
+        self.clone = self.addons / clone_id
+        self.clone_data = root / 'profile' / 'addon_data' / clone_id
         self.settings = {}
         self.enabled = {}
         self.scan_works = True
@@ -43,6 +44,8 @@ class FakeKodi:
         for name in ('addon.xml', 'default.py', 'service.py', 'icon.png', 'icon_default.png'):
             shutil.copy2(os.path.join(REPO, name), self.source / name)
         self.version = ET.parse(self.source / 'addon.xml').getroot().get('version')
+        # What Kodi reports for the clone after a scan: the files' version.
+        self.scanned_version = None
         places = {'special://home/addons': self.addons, 'special://temp/': root / 'temp',
                   'special://profile/': root / 'profile'}
 
@@ -65,7 +68,7 @@ class FakeKodi:
                         'path': str(kodi.source)}.get(key, '')
 
             def getSetting(self, key):
-                return kodi.settings.get(key, '') if self._id == CLONE_ID else ''
+                return kodi.settings.get(key, '') if self._id == kodi.clone_id else ''
 
             def getLocalizedString(self, string_id):
                 return f'#{string_id}'
@@ -94,6 +97,12 @@ class FakeKodi:
             def setProperty(self, key, value):
                 kodi.properties[key] = value
 
+            def getProperty(self, key):
+                return kodi.properties.get(key, '')
+
+            def clearProperty(self, key):
+                kodi.properties.pop(key, None)
+
         class Keyboard:
             def __init__(self, *args):
                 pass
@@ -121,7 +130,7 @@ class FakeKodi:
         if command == 'UpdateLocalAddons':
             self.waited_for_scan = wait
             if self.scan_works and self.clone.is_dir():
-                self.enabled.setdefault(CLONE_ID, False)
+                self.enabled.setdefault(self.clone_id, False)
 
     def _rpc(self, text):
         request = json.loads(text)
@@ -132,13 +141,20 @@ class FakeKodi:
             if params['addonid'] not in self.enabled:
                 return json.dumps({'error': {'code': -32602}})
             return json.dumps({'result': {'addon': {
-                'addonid': params['addonid'], 'enabled': self.enabled[params['addonid']]}}})
+                'addonid': params['addonid'], 'enabled': self.enabled[params['addonid']],
+                'version': self.scanned_version or self._files_version()}}})
         elif method == 'Textures.GetTextures':
-            assert params['filter']['value'] == CLONE_ID
+            assert params['filter']['value'] == self.clone_id
             return json.dumps({'result': {'textures': [{'textureid': 7}]}})
         elif method == 'Textures.RemoveTexture':
             self.removed_textures.append(params['textureid'])
         return json.dumps({'result': 'OK'})
+
+    def _files_version(self):
+        try:
+            return ET.parse(self.clone / 'addon.xml').getroot().get('version')
+        except (OSError, ET.ParseError):
+            return ''
 
     def _run(self, module):
         sys.modules.pop(f'resources.{module}', None)
@@ -153,12 +169,22 @@ class FakeKodi:
         monkeypatch.setattr(dialogs, 'show_confirm', lambda *a, **k: True)
         self._run('clone')
 
-    def update(self, monkeypatch):
+    def update(self, monkeypatch, name='Kids', argv_name=None):
+        """Update a clone made by an older version, started as main.py starts it."""
         self.clone.mkdir(exist_ok=True)
-        self.enabled[CLONE_ID] = True
+        (self.clone / 'addon.xml').write_text(
+            f'<addon id="{self.clone_id}" name="{_attr(name)}" version="1.11.0"/>',
+            encoding='utf-8')
+        self.enabled[self.clone_id] = True
+        # RunScript cuts an unquoted name at a comma.
+        argv = argv_name if argv_name is not None else name.split(',')
         monkeypatch.setattr(sys, 'argv', [
-            'update_clone.py', str(self.source), str(self.clone), CLONE_ID, 'Kids'])
-        self._run('update_clone')
+            'update_clone.py', str(self.source), str(self.clone), self.clone_id] + argv)
+        path = list(sys.path)
+        try:
+            self._run('update_clone')
+        finally:
+            sys.path[:] = path
 
 
 @pytest.fixture
@@ -167,6 +193,14 @@ def kodi(tmp_path, monkeypatch):
     # Cached by an earlier test, or left for a later one.
     monkeypatch.setattr(utils, '_addon', None)
     return FakeKodi(tmp_path, monkeypatch)
+
+
+def _attr(text):
+    return text.replace('&', '&amp;').replace('"', '&quot;').replace('<', '&lt;')
+
+
+def _clone_name(kodi):
+    return ET.parse(kodi.clone / 'addon.xml').getroot().get('name')
 
 
 def _built_in(name):
@@ -235,7 +269,7 @@ def test_created_clone_is_enabled_after_the_scan(kodi, monkeypatch):
     kodi.create(monkeypatch)
     assert kodi.waited_for_scan
     assert kodi.enabled[CLONE_ID]
-    assert kodi.messages == ['#32146\n#32147']
+    assert kodi.messages == ['#32920']
 
 
 def test_created_clone_is_enabled_when_kodi_finds_it_late(kodi, monkeypatch):
@@ -250,10 +284,57 @@ def test_created_clone_is_enabled_when_kodi_finds_it_late(kodi, monkeypatch):
     monkeypatch.setattr(xbmc, 'sleep', sleep)
     kodi.create(monkeypatch)
     assert kodi.enabled[CLONE_ID]
-    assert kodi.messages == ['#32146\n#32147']
+    assert kodi.messages == ['#32920']
 
 
 def test_creating_says_so_when_kodi_does_not_enable_the_clone(kodi, monkeypatch):
     kodi.scan_works = False
     kodi.create(monkeypatch)
     assert kodi.messages == ['#32908']
+
+
+@pytest.mark.parametrize('clone_id, name', [
+    ('script.easytv.kids_dad', 'Kids, Dad'),
+    ('script.easytv.kids_hd', 'Kids [HD]'),
+    ('script.easytv.' + 'a' * 80, 'A' * 80),
+    ('script.easytv.wait...', 'Wait...'),
+])
+def test_update_from_an_old_clone(tmp_path, monkeypatch, clone_id, name):
+    from resources.lib import utils
+    monkeypatch.setattr(utils, '_addon', None)
+    kodi = FakeKodi(tmp_path, monkeypatch, clone_id)
+    kodi.settings['icon_choice'] = 'built-in:icon-ember.png'
+    kodi.update(monkeypatch, name)
+    root = ET.parse(kodi.clone / 'addon.xml').getroot()
+    assert (root.get('id'), root.get('name'), root.get('version')) == (clone_id, name, kodi.version)
+    assert (kodi.clone / 'icon.png').read_bytes() == _built_in('icon-ember.png')
+    assert kodi.messages == ['#32149']
+
+
+def test_update_takes_the_name_from_the_arguments_without_addon_xml(kodi, monkeypatch):
+    kodi.clone.mkdir()
+    kodi.enabled[CLONE_ID] = True
+    monkeypatch.setattr(sys, 'argv', [
+        'update_clone.py', str(kodi.source), str(kodi.clone), CLONE_ID, 'Kids'])
+    path = list(sys.path)
+    try:
+        kodi._run('update_clone')
+    finally:
+        sys.path[:] = path
+    assert _clone_name(kodi) == 'Kids'
+
+
+def test_update_sets_the_flag_also_after_a_timeout(kodi, monkeypatch):
+    kodi.scanned_version = '1.11.0'  # Kodi keeps reporting the old version
+    kodi.update(monkeypatch)
+    assert kodi.properties[f'EasyTV.UpdateComplete.{CLONE_ID}'] == kodi.version
+    assert kodi.messages == ['#32149']
+
+
+def test_failed_update_keeps_the_old_clone(kodi, monkeypatch):
+    import os as real_os
+    os.remove(kodi.source / 'resources' / 'addon_clone.xml')
+    kodi.update(monkeypatch)
+    assert _clone_name(kodi) == 'Kids'
+    assert real_os.path.isfile(kodi.clone / 'addon.xml')
+    assert kodi.messages == ['#32148\n#32141']

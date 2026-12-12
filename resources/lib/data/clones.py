@@ -61,6 +61,26 @@ def clone_suffix(name: str) -> str:
     return suffix
 
 
+def clone_id_for(name: str) -> str:
+    """The add-on id a clone with this name gets."""
+    return _ID_PREFIX + clone_suffix(name)
+
+
+def shown_name(addon_id: str, name: str) -> str:
+    """
+    The name to show for a clone: ``name`` when it gives this id, else one
+    made from the id.
+
+    A name read from the shared database may belong to another clone; a
+    name cut to MAX_NAME_CHARS gives the start of the id.
+    """
+    suffix = addon_id[len(_ID_PREFIX):]
+    own = clone_suffix(name) if name else ''
+    if own and (own == suffix or (len(name) >= MAX_NAME_CHARS and suffix.startswith(own))):
+        return name
+    return suffix.replace('_', ' ').replace('.', ' ').strip().title() or addon_id
+
+
 def clean_name(text: str, fallback: str) -> str:
     """A name safe to show in a Kodi label: printable, stripped, short."""
     # isprintable() is False for control characters and lone surrogates,
