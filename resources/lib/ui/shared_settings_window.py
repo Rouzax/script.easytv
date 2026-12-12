@@ -11,22 +11,25 @@ The Shared settings window: which groups of settings, and which EasyTV
 clones, this device shares with the other devices on the same shared
 database.
 
-It only writes the switches: a group's own setting, or the main add-on's
-list of shared clones. The service sees the settings change, joins or
-leaves, and publishes the result on the Home window.
+For groups and installed clones it only writes the switches: a group's
+own setting, or the main add-on's list of shared clones. The service sees
+the settings change, joins or leaves, and publishes the result on the Home
+window. Clones other devices share are listed too, to install here, and an
+outdated clone can be updated (ui/clone_install.py).
 
 Logging:
     Logger: 'ui' (via get_logger)
     Key events:
         - settings_sync.switch (INFO): The user switched a group or clone on or off
         - settings_sync.switch_slow (WARNING): The service did not answer in time
+        - settings_sync.missing_capped (WARNING): Too many clones to install to list
     See LOGGING.md for full guidelines.
 """
 from __future__ import annotations
 
 import os
 import threading
-from typing import Callable, Collection, Dict, List, Optional, cast
+from typing import Callable, Collection, Dict, List, Optional, Set, cast
 
 import xbmc
 import xbmcaddon
@@ -45,10 +48,14 @@ from resources.lib.constants import (
     PROP_SYNC_STATE,
     PROP_SYNC_WAITING,
 )
+from resources.lib.data.clone_choices import CHOICE_KEYS
 from resources.lib.data.clones import (
     READY,
+    TAKEN,
     availability,
+    folder_state,
     installed_clones,
+    runscript_safe,
     set_clone_shared,
 )
 from resources.lib.data.settings_sync import (
@@ -68,14 +75,22 @@ from resources.lib.data.shared_settings_view import (
     read_devices,
     read_rows,
 )
-from resources.lib.ui.clone_install import _wait_for_service
+from resources.lib.ui.clone_install import (
+    _wait_for_service,
+    install_clone,
+    update_installed_clone,
+)
 from resources.lib.ui.dialogs import _dialog_script_path
 from resources.lib.ui.shared_settings_model import (
     Change,
+    capped,
     change_for,
     clone_change,
     clone_rows,
     group_rows,
+    install_change,
+    missing_clones,
+    missing_rows,
     shared_elsewhere,
     status_line,
 )
@@ -131,7 +146,7 @@ class GroupChangeWindow(xbmcgui.WindowXMLDialog):
             item.setProperty('after', line.after)
             items.append(item)
         cast(xbmcgui.ControlList, self.getControl(LIST)).addItems(items)
-        offers = self.change.turn_on is not None
+        offers = bool(self.change.action)
         _label_button(self, CLOSE, xbmc.getLocalizedString(_KODI_CANCEL if offers else _KODI_CLOSE))
         if offers:
             _label_button(self, ACTION, self.change.action)
@@ -212,7 +227,12 @@ def change_clone(addon_id: str, name: str, labels: Dict[str, SettingLabels],
     pending = not _home().getProperty(PROP_SYNC_CLONES_READY)
     change = clone_change(name, reason, is_on, shared, elsewhere, local or {}, labels, lang,
                           pending)
-    if not _ask(change) or change.turn_on is None:
+    if not _ask(change):
+        return
+    if change.kind == 'update':
+        update_installed_clone(addon_id, name)
+        return
+    if change.turn_on is None:
         return
     set_clone_shared(addon_id, change.turn_on, listed)
     log.info("Setting group switched", event="settings_sync.switch",
@@ -229,6 +249,10 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
     labels: Dict[str, SettingLabels]
     clone_labels: Dict[str, SettingLabels] = {}
     _listed_clones: List[str] = []
+    # Clones other devices share, not installed here, by id; and those of
+    # them whose folder holds something else.
+    _missing: Dict[str, str] = {}
+    _in_use: Set[str] = set()
     _filled = False
     _reachable = True
     _switching = False
@@ -250,10 +274,10 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         with self._lock:
             self._refresh()
 
-    def _refresh(self) -> None:
+    def _refresh(self, focus: str = '') -> None:
         devices = read_devices()
         self._reachable = devices is not None
-        self._show(devices)
+        self._show(devices, focus)
 
     def recover(self, closed: threading.Event) -> None:
         """
@@ -286,7 +310,8 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
             home.getProperty(PROP_SYNC_STATE), home.getProperty(PROP_SYNC_CHECKED),
             int(home.getProperty(PROP_SYNC_WAITING) or 0), self._reachable, lang))
 
-    def _show(self, devices: Optional[List[Device]]) -> None:
+    def _show(self, devices: Optional[List[Device]], focus: str = '') -> None:
+        """Fill the list; ``focus`` is the row to select, else the one selected."""
         position = max(cast(xbmcgui.ControlList, self.getControl(LIST)).getSelectedPosition(), 0)
         addon = fresh_addon()
         this_box = _home().getProperty(PROP_SYNC_BOX)
@@ -296,6 +321,18 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         rows += clone_rows(clones, {c.addon_id: availability(c.addon_id, version) for c in clones},
                            shared_clone_ids(addon), devices, this_box, lang)
         self._listed_clones = [c.addon_id for c in clones]
+        self._missing, self._in_use = {}, set()
+        if devices is not None:
+            missing, left_out = capped(missing_clones(devices, this_box,
+                                                      set(self._listed_clones)))
+            if left_out:
+                log.warning("Not every shared clone listed", event="settings_sync.missing_capped",
+                            listed=len(missing), left_out=left_out)
+            self._missing = missing
+            self._in_use = {addon_id for addon_id in missing if folder_state(addon_id) == TAKEN}
+            rows += missing_rows(missing, self._in_use, devices, this_box, lang)
+        if focus:
+            position = next((n for n, row in enumerate(rows) if row.group == focus), position)
         items = []
         for row in rows:
             item = xbmcgui.ListItem(row.name)
@@ -320,6 +357,9 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
     def _change_selected(self) -> None:
         item = cast(xbmcgui.ControlList, self.getControl(LIST)).getSelectedItem()
         name = item.getProperty('group')
+        if name in self._missing:
+            self._install(name, self._missing[name])
+            return
 
         def busy() -> None:
             self._set_switching(True)
@@ -335,6 +375,22 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         ui.publish_theme()
         _label_button(self, CLOSE, xbmc.getLocalizedString(_KODI_CLOSE))
         self._refresh()
+
+    def _install(self, addon_id: str, name: str) -> None:
+        """Show what installing a clone brings, and install it when confirmed."""
+        in_use = addon_id in self._in_use
+        unusable = not runscript_safe(addon_id)
+        rows = None if in_use or unusable else read_rows(addon_id, CLONE_KEYS + CHOICE_KEYS)
+        change = install_change(addon_id, name, rows, self.clone_labels, lang, in_use, unusable)
+        if not _ask(change) or not change.action or rows is None:
+            return
+        try:
+            self._set_switching(True)
+            installed = install_clone(addon_id, name, rows)
+        finally:
+            self._switching = False
+        _label_button(self, CLOSE, xbmc.getLocalizedString(_KODI_CLOSE))
+        self._refresh(addon_id if installed else '')
 
     def onAction(self, action: xbmcgui.Action) -> None:
         if action.getId() in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):

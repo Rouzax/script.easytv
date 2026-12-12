@@ -121,6 +121,50 @@ def read_clone(addon_id: str, addons_dir: Optional[str] = None) -> Optional[Clon
     return Clone(addon_id, clean_name(root.get('name') or '', addon_id), version)
 
 
+def runscript_safe(addon_id: str) -> bool:
+    """
+    Whether Kodi's RunScript passes this id on as one argument.
+
+    Kodi does not split RunScript arguments inside an unclosed "(", so
+    every argument after such an id would merge with it.
+    """
+    depth = 0
+    for char in addon_id:
+        if char == '(':
+            depth += 1
+        elif char == ')' and depth:
+            depth -= 1
+    return depth == 0
+
+
+FREE, OURS, TAKEN = 'free', 'ours', 'taken'
+
+
+def folder_state(addon_id: str) -> str:
+    """
+    Whether installing a clone may use its folder in ``addons/``.
+
+    FREE when there is none. OURS for a clone folder an install may
+    replace: a real folder with EasyTV's code whose addon.xml names this id
+    or is missing or unreadable. TAKEN for anything else: a link, another
+    add-on, or a copied folder of another clone.
+    """
+    addons = _addons_dir()
+    folder = os.path.join(addons, addon_id)
+    if not os.path.lexists(folder):
+        return FREE
+    if (os.path.islink(folder) or not os.path.isdir(folder)
+            or os.path.dirname(os.path.realpath(folder)) != os.path.realpath(addons)):
+        return TAKEN
+    if not os.path.isfile(os.path.join(folder, 'resources', 'lib', 'utils.py')):
+        return TAKEN
+    try:
+        named = ET.parse(os.path.join(folder, 'addon.xml')).getroot().get('id')
+    except (OSError, ET.ParseError):
+        return OURS
+    return OURS if named == addon_id else TAKEN
+
+
 def installed_clones(addons_dir: Optional[str] = None) -> List[Clone]:
     """Every readable clone, in name order (case ignored)."""
     folder = addons_dir or _addons_dir()

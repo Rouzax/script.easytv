@@ -27,6 +27,7 @@ Logging:
 import os
 import sys
 import time
+from contextlib import ExitStack
 from typing import List
 
 import xbmc
@@ -54,6 +55,7 @@ from resources.lib.playback.random_player import (
     RandomPlaylistConfig,
     build_random_playlist,
 )
+from resources.lib.ui.clone_install import clone_running
 from resources.lib.ui.dialogs import show_confirm, show_playlist_selection
 from resources.lib.utils import (
     compare_versions,
@@ -540,6 +542,8 @@ def _handle_version_mismatch(addon_version, addon_version_str, addon_id, script_
 
 def main() -> None:
     """UI entry point — called from default.py."""
+    # Clears the running mark of a clone however the script ends.
+    running = ExitStack()
     try:
         addon = xbmcaddon.Addon()
         addon_version_str = addon.getAddonInfo('version')
@@ -550,6 +554,8 @@ def main() -> None:
 
         log = get_logger('default')
         log.info("EasyTV addon started", event="ui.start", addon_id=addon_id, version=addon_version_str)
+        # An update from the Shared settings window waits until it is closed.
+        running.enter_context(clone_running(addon_id))
 
         # Handle special modes from command line
         if len(sys.argv) > 1:
@@ -586,6 +592,7 @@ def main() -> None:
             import traceback
             xbmc.log(f"[EasyTV] Unhandled error: {traceback.format_exc()}", xbmc.LOGERROR)
     finally:
+        running.close()
         # Kodi does not free a script's connection when the script ends: each
         # run would leave one behind, holding the locks of its last read.
         from resources.lib.data.storage import reset_storage
