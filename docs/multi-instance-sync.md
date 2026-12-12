@@ -202,6 +202,8 @@ If you made the same clone on several devices, for example a "Kids" clone, its s
 - **Other devices already share the clone:** this clone takes their values, and a notification names the clone and how many settings changed.
 - **No other device shares it:** this clone's settings become the shared ones for every device that has a clone with the same name.
 
+**Sharing a new clone:** when you create a clone with multi-instance sync on, EasyTV asks whether to share it. If your other devices already share a clone with the same name, it asks instead whether to use that clone's settings on this device too: **Yes** takes their settings, and their smart playlist and built-in icon where this device has none chosen, then turns sharing on; **No** leaves the new clone unshared with its own settings. You can turn sharing on or off later in **Shared settings...**.
+
 A clone has a single switch for all its settings; there are no groups. These clone settings are not shared:
 
 | Setting | Why |
@@ -216,7 +218,7 @@ A clone has a single switch for all its settings; there are no groups. These clo
 
 **When a clone can't take part:** the window shows **Update first** for a clone on another EasyTV version than the main add-on, and **Disabled** for a clone disabled in Kodi. Until you update or enable it, that clone doesn't send or receive settings. Changes you made to it meanwhile are sent once it can take part again.
 
-**Turning a clone off or removing it** changes nothing on the other devices: they keep the clone's settings and go on sharing them with each other. If you remove a clone and make it again with the same name while its switch is still on, the new clone takes the shared settings. To give the new clone its own settings instead, turn the clone off in **Shared settings...** before you remove it: a removed clone is no longer listed there.
+**Turning a clone off or removing it** changes nothing on the other devices: they keep the clone's settings and go on sharing them with each other. If you remove a clone and make it again with the same name, the new clone starts unshared and is shared again only when you answer **Yes** to the question that follows.
 
 ### Telling Your Devices Apart
 

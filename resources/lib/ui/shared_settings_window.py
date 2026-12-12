@@ -42,22 +42,24 @@ from resources.lib.constants import (
     PROP_SYNC_CHECKED,
     PROP_SYNC_CLONES,
     PROP_SYNC_CLONES_READY,
-    PROP_SYNC_GROUPS,
     PROP_SYNC_STATE,
     PROP_SYNC_WAITING,
 )
-from resources.lib.data.clones import READY, availability, installed_clones
+from resources.lib.data.clones import (
+    READY,
+    availability,
+    installed_clones,
+    set_clone_shared,
+)
 from resources.lib.data.settings_sync import (
     CLONE_KEYS,
     GROUP_NAME_IDS,
     GROUP_SWITCHES,
     GROUPS,
-    SETTING_SHARED_CLONES,
     TRACKING,
     active_groups,
     is_clone_id,
     shared_clone_ids,
-    shared_clones_value,
 )
 from resources.lib.data.shared_db import Device
 from resources.lib.data.shared_settings_view import (
@@ -66,6 +68,7 @@ from resources.lib.data.shared_settings_view import (
     read_devices,
     read_rows,
 )
+from resources.lib.ui.clone_install import _wait_for_service
 from resources.lib.ui.dialogs import _dialog_script_path
 from resources.lib.ui.shared_settings_model import (
     Change,
@@ -92,8 +95,6 @@ _KODI_CANCEL = 222
 
 # The service answers a switch within a second or two; longer means the
 # database went away, and the next check of the service joins the group.
-JOIN_WAIT_MS = 10000
-_JOIN_POLL_MS = 100
 _STATUS_INTERVAL_S = 1.0
 # Status updates between two tries to read a database that was unreachable.
 _RECOVER_EVERY = 5
@@ -161,23 +162,6 @@ def _ask(change: Change) -> bool:
     return confirmed
 
 
-def _wait_for_service(name: str, shared: bool, prop: str = PROP_SYNC_GROUPS) -> None:
-    """
-    Wait until the service joined or left the group or clone.
-
-    Joining writes the shared values to that add-on's settings. A second
-    switch written meanwhile would save an older copy of them back.
-    """
-    waited = 0
-    while waited < JOIN_WAIT_MS:
-        if (name in _home().getProperty(prop).split(',')) == shared:
-            return
-        xbmc.sleep(_JOIN_POLL_MS)
-        waited += _JOIN_POLL_MS
-    log.warning("Setting group not updated yet", event="settings_sync.switch_slow",
-                group=name, waited_ms=waited)
-
-
 def change_group(group: str, labels: Dict[str, SettingLabels],
                  on_switch: Callable[[], None] = lambda: None) -> None:
     """
@@ -230,15 +214,7 @@ def change_clone(addon_id: str, name: str, labels: Dict[str, SettingLabels],
                           pending)
     if not _ask(change) or change.turn_on is None:
         return
-    # Clones uninstalled since are dropped: nothing could sync them. One the
-    # window showed stays: an update takes its folder away for a moment.
-    installed = {clone.addon_id for clone in installed_clones()} | set(listed)
-    ids = set(shared_clone_ids(fresh_addon())) & installed
-    if change.turn_on:
-        ids.add(addon_id)
-    else:
-        ids.discard(addon_id)
-    fresh_addon().setSetting(SETTING_SHARED_CLONES, shared_clones_value(ids))
+    set_clone_shared(addon_id, change.turn_on, listed)
     log.info("Setting group switched", event="settings_sync.switch",
              addon_id=addon_id, on=change.turn_on)
     on_switch()

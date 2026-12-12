@@ -34,6 +34,14 @@ from typing import (
     Tuple,
 )
 
+import xbmcgui
+
+from resources.lib.constants import (
+    KODI_HOME_WINDOW_ID,
+    PROP_SHARED_DB_NAME,
+    PROP_SHARED_DB_TABLE_PREFIX,
+)
+from resources.lib.data import shared_db
 from resources.lib.data.settings_sync import SYNCED_IDS
 from resources.lib.data.shared_db import Device
 from resources.lib.data.storage import SharedDatabaseStorage, get_storage, reset_storage
@@ -98,3 +106,46 @@ def read_rows(addon_id: str, keys: Sequence[str]) -> Optional[Dict[str, Tuple[st
 def read_devices() -> Optional[List[Device]]:
     """The devices that use this database, with the groups and clones each one shares."""
     return _read('devices', lambda db: db.get_devices())
+
+
+def _home_property(key: str) -> str:
+    return xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(key)
+
+
+def read_clone_share(
+    addon_id: str, keys: Sequence[str], cancelled: Callable[[], bool] = lambda: False,
+) -> Optional[Tuple[List[Device], Dict[str, Tuple[str, int]]]]:
+    """
+    The devices and a clone's rows (unvalidated), read on one connection.
+
+    None when the service advertises no database, it cannot be reached,
+    a read fails, or ``cancelled`` says so between the steps. The
+    connection uses the advertised database with schema setup skipped,
+    as a clone's own storage does: the service owns the tables.
+    """
+    name = _home_property(PROP_SHARED_DB_NAME)
+    if not name:
+        return None
+    db = shared_db.SharedDatabase()
+    prefix = _home_property(PROP_SHARED_DB_TABLE_PREFIX) or ''
+    db._easytv_db_name = name
+    db._table_prefix = prefix
+    db._use_separate_db = prefix == ''
+    db._schema_initialized = True
+    try:
+        if cancelled() or not db.is_available() or cancelled():
+            return None
+        devices = db.get_devices()
+        if cancelled():
+            return None
+        return devices, db.get_setting_rows(addon_id, keys, 0)
+    except Exception as e:
+        # The message of a database error can quote row text.
+        log.warning("Shared settings could not be read", event="settings_sync.view_error",
+                    read='clone', error=type(e).__name__)
+        return None
+    finally:
+        try:
+            db.close()
+        except Exception:
+            pass

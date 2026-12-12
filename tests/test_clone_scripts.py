@@ -90,6 +90,9 @@ class FakeKodi:
             def close(self):
                 pass
 
+            def iscanceled(self):
+                return False
+
         class Window:
             def __init__(self, *args):
                 pass

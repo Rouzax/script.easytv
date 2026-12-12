@@ -8,10 +8,12 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from resources.lib.data import clones as clones_mod
 from resources.lib.data import settings_sync as ss
 from resources.lib.data import shared_settings_view as view
 from resources.lib.data.clones import Clone
 from resources.lib.data.shared_db import Device
+from resources.lib.ui import clone_install
 from resources.lib.ui import shared_settings_model as model
 from resources.lib.ui import shared_settings_window as win
 
@@ -265,6 +267,9 @@ class _Kodi:
         monkeypatch.setattr(win, "read_rows", lambda addon_id, _keys: (
             self.shared if addon_id == "script.easytv" else self.clone_shared.get(addon_id, {})))
         monkeypatch.setattr(win, "installed_clones", lambda: list(self.clones))
+        # The shared_clones write happens in data/clones.
+        monkeypatch.setattr(clones_mod, "fresh_addon", win.fresh_addon)
+        monkeypatch.setattr(clones_mod, "installed_clones", lambda: list(self.clones))
         monkeypatch.setattr(win, "availability",
                             lambda addon_id, _version: self.avail.get(addon_id, "ready"))
         monkeypatch.setattr(win, "_main_version", lambda: "1.12.0")
@@ -368,7 +373,7 @@ def test_waits_until_the_service_took_the_switch(kodi):
             kodi.home["EasyTV.Sync.Groups"] = "tracking,look"
     win.xbmc.sleep = sleep
     _choose("look")
-    assert done_after <= kodi.slept < win.JOIN_WAIT_MS
+    assert done_after <= kodi.slept < clone_install.JOIN_WAIT_MS
 
 
 def test_status_line_follows_the_service_while_the_window_is_open(kodi):
@@ -444,7 +449,7 @@ def test_window_says_it_is_busy_while_the_service_takes_the_switch(kodi, monkeyp
 def test_gives_up_waiting_for_a_service_that_does_not_answer(kodi):
     kodi.service_joins = False
     _choose("look")
-    assert win.JOIN_WAIT_MS <= kodi.slept <= win.JOIN_WAIT_MS + 1000
+    assert clone_install.JOIN_WAIT_MS <= kodi.slept <= clone_install.JOIN_WAIT_MS + 1000
 
 
 # --- settings and entry point -------------------------------------------------
@@ -647,7 +652,7 @@ def test_window_waits_for_the_clone_to_join(kodi):
             kodi.home["EasyTV.Sync.Clones"] = KIDS
     win.xbmc.sleep = sleep
     _choose_clone()
-    assert done_after <= kodi.slept < win.JOIN_WAIT_MS
+    assert done_after <= kodi.slept < clone_install.JOIN_WAIT_MS
 
 
 def test_selecting_a_clone_row_opens_the_clone_change(kodi, monkeypatch):

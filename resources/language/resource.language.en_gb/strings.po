@@ -2033,3 +2033,15 @@ msgstr ""
 msgctxt "#32920"
 msgid "Ready to use. Its settings screen shows its labels after the next Kodi start."
 msgstr ""
+
+msgctxt "#32921"
+msgid "Share this copy with your other devices? They can then install it from Shared settings, and its settings stay the same everywhere."
+msgstr ""
+
+msgctxt "#32922"
+msgid "Your other devices already share a copy with this name. Use its settings on this device too?"
+msgstr ""
+
+msgctxt "#32923"
+msgid "Some of its settings could not be stored. Open its settings to check them."
+msgstr ""

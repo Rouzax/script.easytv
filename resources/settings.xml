@@ -945,7 +945,9 @@
 				<setting id="clone" type="action" label="32538" help="32433">
 					<level>2</level>
 					<data>RunScript(script.easytv,clone)</data>
-					<control type="button" format="action" />
+					<control type="button" format="action">
+						<close>true</close>
+					</control>
 				</setting>
 
 				<setting id="exporter" type="action" label="32539" help="32434">

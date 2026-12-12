@@ -332,7 +332,17 @@ def _handle_special_modes(mode, addon, log, addon_name='EasyTV'):
     elif mode == 'clone':
         log.debug("Clone creation mode")
         from resources import clone
-        clone.Main()
+        # A settings screen left open would take the Yes of the questions
+        # for Back, and save its own copy over the shared_clones switch.
+        xbmc.executebuiltin('Dialog.Close(all,true)', True)
+        try:
+            clone.Main()
+        finally:
+            if not xbmc.Monitor().abortRequested():
+                addon_id = addon.getAddonInfo('id')
+                xbmc.executebuiltin(
+                    f'AlarmClock(EasyTVSettings,Addon.OpenSettings({addon_id}),00:01,silent)'
+                )
 
     elif mode == 'exporter':
         log.debug("Exporter mode")

@@ -23,13 +23,19 @@ from __future__ import annotations
 import os
 import re
 import xml.etree.ElementTree as ET
-from typing import List, NamedTuple, Optional
+from typing import Collection, List, NamedTuple, Optional
 
 import xbmcaddon
 import xbmcvfs
 
-from resources.lib.data.settings_sync import MAX_ADDON_ID_CHARS, is_clone_id
-from resources.lib.utils import sanitize_filename
+from resources.lib.data.settings_sync import (
+    MAX_ADDON_ID_CHARS,
+    SETTING_SHARED_CLONES,
+    is_clone_id,
+    shared_clone_ids,
+    shared_clones_value,
+)
+from resources.lib.utils import fresh_addon, sanitize_filename
 
 READY = 'ready'
 OTHER_VERSION = 'other_version'
@@ -158,3 +164,20 @@ def availability(addon_id: str, version: str) -> str:
         # The service checks every few seconds: a surprise here must pause
         # the clone, never stop the check.
         return MISSING
+
+
+def set_clone_shared(addon_id: str, shared: bool, listed: Collection[str] = ()) -> None:
+    """
+    Switch one clone on or off in the main add-on's list of shared clones.
+
+    Clones uninstalled since are dropped: nothing could sync them. One in
+    ``listed`` stays, since an update takes its folder away for a moment.
+    """
+    installed = {clone.addon_id for clone in installed_clones()} | set(listed)
+    ids = set(shared_clone_ids(fresh_addon())) & installed
+    if shared:
+        ids.add(addon_id)
+    else:
+        ids.discard(addon_id)
+    # A fresh object: one made earlier would save back an older copy.
+    fresh_addon().setSetting(SETTING_SHARED_CLONES, shared_clones_value(ids))
