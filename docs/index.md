@@ -53,11 +53,17 @@ Either way, optional **[Guided Questions](guided-questions.md)** can run first: 
 
 ## Getting Started
 
-1. **[Install EasyTV](installation.md):** Download from GitHub and install via zip
+1. **[Install EasyTV](installation.md):** From the Rouzax repository, or a GitHub release zip
 2. **Launch EasyTV:** Find it in your Add-ons menu
 3. **Choose your mode:** Browse your shows or start a random playlist
 
 That's it. EasyTV's background service handles everything automatically.
+
+### Not Sure How to Set It Up?
+
+EasyTV is very flexible: view styles, show filters, premiere handling, smart playlists, guided questions and clones can all be combined. That freedom can be a lot to take in when you just want a good list to pick from.
+
+The easiest way to start is from a setup that already works. **[Example Setup](example-setups.md)** walks through a real one, step by step: four home menu entries, each made for one viewing mood (carry on with what you're watching, a new season, a show you haven't started, or "ask me"), with every setting it uses. Copy it as a whole, take the parts you like, or change it once you see how the pieces fit together.
 
 ---
 
