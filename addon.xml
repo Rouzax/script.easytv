@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?>
 <addon id="script.easytv"
        name="EasyTV"
-       version="1.11.0"
+       version="1.12.0"
        provider-name="Rouzax">
     <requires>
         <import addon="xbmc.python" version="3.0.1"/>
@@ -25,17 +25,17 @@
         <forum>https://forum.kodi.tv/showthread.php?tid=383902</forum>
         <website>https://rouzax.github.io/script.easytv/</website>
         <source>https://github.com/Rouzax/script.easytv</source>
-        <news>v1.11.0 (2026-11-07)
+        <news>v1.12.0 (2026-12-13)
+- New: with multi-instance sync, choose which EasyTV settings all your devices share, from the new Shared settings window
+- New: share a clone's settings too, and install a clone another device shares from the same window
+- Clones now update themselves after EasyTV is updated; no more Update prompt per clone
+- A new device reuses the episode analysis your other devices already did
+- Random-order shows keep their picked episode until you watch it, also after a restart
+- New Manual and help button in the settings, with a QR code to open the manual on your phone
+
+v1.11.0 (2026-11-07)
 - New: white menu icons for EasyTV and its clones, for skins that let you pick a home menu icon
 - With debug logging on, the log now names the show or episode whose text holds an unusual character
-
-v1.10.2 (2026-10-03)
-- Fixed Kodi crashing on every start (and ending in safe mode) when a title, plot or file path in your library contains an unusual character
-- Such characters now show as a placeholder symbol instead
-
-v1.10.1 (2026-09-05)
-- Fixed fanart not showing in the Big Screen and Posters browse views
-- Documentation now shows every guided question with fresh screenshots
 </news>
         <assets>
             <icon>icon.png</icon>

@@ -1,6 +1,121 @@
 EasyTV Changelog
 ================
 
+v1.12.0 (2026-12-13)
+--------------------
+New Features:
+  - Added shared settings for multi-instance sync. A Shared settings
+    window (Settings > Advanced > Multi-Instance Sync > Shared
+    settings...) lists what each device shares, with a preview of every
+    setting a change would write before anything is written. The
+    next-episode tracking settings (random-order shows, positioned
+    specials) are always shared; six optional groups (Look and episode
+    list, Show filter, Random Playlist, Playback prompts, Guided
+    questions, When I open EasyTV) are chosen per group and per device.
+    The shared database keeps one value per setting with ordered
+    revisions; a device that joins takes the shared values, and edits
+    made while the database is down or sync is off are sent once it can.
+    Stored in a new sync settings table, plus a local sync_state.json
+    with the device's identity and per-group state.
+  - Added shared clones. A clone's settings can be shared, keeping the
+    clone with the same name the same on every device, including its
+    playlist, playlist source and icon. A device that does not have a
+    shared clone yet can install it from the Shared settings window.
+    Creating a clone with sync on offers to share it.
+  - Clones now update themselves. About a minute after the service
+    starts, it updates every clone on another version than the main
+    add-on while nothing plays, skipping a clone that is open (tried
+    again two minutes later) or disabled, and shows one notification
+    with the count. A clone that fails is not retried until the next
+    start and still asks when opened.
+  - Added shared analysis caches. The duration and stream-details
+    caches are stored in the shared database when sync is on, so a new
+    device reuses the analysis another device already did instead of
+    analysing every show again, and only reads the stream details it
+    lacks.
+  - Added a "Manual and help" action to the settings of EasyTV and of
+    every clone. It opens a window with a QR code of the manual's
+    address, so the manual can be read on a phone while the TV shows
+    the settings.
+
+Bug Fixes:
+  - Fixed: a random-order show picked a new episode on every refresh.
+    A Kodi restart or library scan moved the pick, and with sync each
+    device's restart overwrote the shared pick. Playing from Browse
+    Mode, closing it or starting a Random Playlist also re-picked every
+    random-order show. A pick now stays until that episode is watched or
+    leaves the show's pool; the reshuffle signal is removed. Picks are
+    kept across restarts in random_picks.json, and a failed read of the
+    shared rows never overwrites other devices' picks.
+  - Fixed: a clone's random-order picks changed every time it opened.
+    A clone now uses the main add-on's pick when both have the show in
+    random order, else its own saved pick until that episode is watched.
+  - Fixed: updating a clone replaced its icon with the main add-on's,
+    and a new clone could be left disabled when Kodi was slow to find
+    it. The update keeps the clone's icon choice, and creating or
+    updating a clone waits until Kodi has registered and enabled it. An
+    update builds the new clone beside the old one and swaps them only
+    when the build worked, so a failed update leaves the old clone.
+  - Fixed: a clone name with an unclosed bracket built a clone that
+    Kodi could not enable; such a name is now refused before anything
+    is built. The create and update progress texts are translatable.
+  - Fixed: the confirm dialog cut longer messages off after two lines,
+    among them the clone intro, the clone update question and "Clear
+    sync data?". It now holds five lines.
+  - Fixed: turning debug logging on or off took effect only after a
+    Kodi restart; it now applies at once.
+  - Fixed: a crash in the service left the status on "starting", a
+    failing step in the service tick stopped the steps after it, and
+    failures in the settings and library callbacks were not logged.
+  - Fixed: settings written by the service could be lost to a stale
+    Addon object, settings pickers dropped values written while they
+    were open, and a malformed show list in the settings crashed
+    instead of being ignored.
+  - Fixed: the premiere settings judged a show by its reruns instead of
+    its next episode, and the premiere filter ignored a part-watched
+    episode that start-partials queued.
+  - Fixed: continuing a playlist lost the repeat-spread setting.
+  - Fixed: the missed-episode warning did not name the episode it
+    offered, and warned when no next-episode prompt had been prepared.
+    Prompts showed no poster before Browse Mode had been opened once.
+  - Fixed: prompt previews in the settings showed made-up data; they
+    show one real show with its own poster.
+  - Fixed: theme colours flashed white while the library was written,
+    dialog headings lost their bold weight on other skins, and the
+    poster grid and select dialog logged a focus error.
+  - Fixed: shared database calls could hang; they now time out, every
+    write starts in a fresh transaction, schema setup is retried after
+    a transient error, and the connection is closed when EasyTV closes.
+  - Fixed: a full refresh could overwrite another device's newer row or
+    hide its write, and the first open after another device's change
+    re-read every show instead of the one that changed. Removed and
+    renumbered shows are kept out of the shared caches, and show ids
+    and titles Kodi cannot take are refused.
+  - Fixed: a renamed device got a new sync id, a translated "Busy" from
+    Kodi could be taken for a MAC address, and a device whose network
+    was not ready at start lost its id.
+
+Performance:
+  - A refresh skips rewriting shows whose values did not change, and
+    writes only the tracking values that did, keeping cached artwork.
+    On a busy device a refresh after a library scan took tens of
+    seconds even when almost nothing changed.
+  - The service loads the database library while it reads its
+    settings, and no longer waits for the network address at start.
+  - A bulk refresh with sync on reads only the shared rows it needs.
+
+Internal:
+  - New Home window marks guard clone builds and updates; the sync
+    check treats a clone being updated as on another version instead
+    of asking Kodi about an id it is re-registering.
+  - New log events for settings sync, shared clones and clone updates,
+    including settings_sync.caught_up and settings_sync.clone_resumed;
+    see LOGGING.md.
+  - Window XML files are checked against cross-skin rules in tests.
+  - Dev tool updates: pytest 9.2.0, pytest-mock 3.17.0, coverage
+    7.18.0, ruff 0.17.6, pyflakes 4.1.0, pre-commit 4.7.0,
+    kodi-addon-checker 0.0.37, and actions/setup-python 7.1.0 in CI.
+
 v1.11.0 (2026-11-07)
 --------------------
 New Features:
