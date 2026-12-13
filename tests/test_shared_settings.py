@@ -1590,6 +1590,29 @@ def test_disabled_clone_is_paused(db, tmp_path):
     assert box.clones[CL].values['theme'] == '2'
 
 
+def test_a_paused_clone_logs_once_when_it_resumes(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    box.avail[CL] = 'other_version'
+    with _logs() as log:
+        box.sync.check_clones()
+        box.avail[CL] = 'ready'
+        box.sync.check_clones()
+        box.sync.check_clones()
+    resumed = [c for c in log.info.call_args_list
+               if c.kwargs.get('event') == 'settings_sync.clone_resumed']
+    assert len(resumed) == 1
+    assert resumed[0].kwargs == {'event': 'settings_sync.clone_resumed',
+                                 'addon_id': CL, 'was': 'other_version'}
+
+
+def test_a_clone_that_was_never_paused_logs_no_resume(db, tmp_path):
+    box = _shared_clone_box(db, tmp_path)
+    with _logs() as log:
+        box.sync.check_clones()
+        box.sync.check_clones()
+    assert 'settings_sync.clone_resumed' not in _events(log, 'info')
+
+
 def test_outdated_clone_is_paused_and_catches_up_after_its_update(db, tmp_path):
     box = _shared_clone_box(db, tmp_path)
     box.avail[CL] = 'other_version'
