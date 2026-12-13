@@ -42,9 +42,9 @@ Either way, optional **[Guided Questions](guided-questions.md)** can run first: 
 ### ⚙️ Customization
 - **[Random-Order Shows](random-order-shows.md):** Sitcoms, cartoons, and other shuffle-friendly content
 - **[Smart Playlist Integration](smart-playlist-integration.md):** Endless filtering possibilities
-- **[Clones](clones.md):** Multiple EasyTV instances with different configs
+- **[Clones](clones.md):** Multiple EasyTV instances with different configs; they update themselves after EasyTV is updated
 - **[Example Setup](example-setups.md):** Four clones as home menu channels, step by step
-- **[Multi-Instance Sync](multi-instance-sync.md):** Share watch progress across multiple Kodi devices
+- **[Multi-Instance Sync](multi-instance-sync.md):** Share watch progress across multiple Kodi devices, plus the settings and clones you choose
 - **Positioned Specials:** Include TVDB-positioned specials in the watch order
 - **[Theme Selection](browse-mode.md#themes):** Golden Hour, Ultraviolet, Ember, or Nightfall accent colors
 - **Custom Icon:** Set your own addon icon for EasyTV and clones
@@ -83,7 +83,7 @@ The easiest way to start is from a setup that already works. **[Example Setup](e
 | **[Example Setup](example-setups.md)** | Four clones as home menu channels, step by step |
 | **[Episode Export](episode-export.md)** | Copy next episodes for offline viewing |
 | **[Auto-Generated Playlists](auto-generated-playlists.md)** | Smart playlists for skin widgets and channel surfing |
-| **[Multi-Instance Sync](multi-instance-sync.md)** | Share progress across Kodi devices |
+| **[Multi-Instance Sync](multi-instance-sync.md)** | Share progress, settings and clones across Kodi devices |
 | **[Troubleshooting & FAQ](troubleshooting-and-faq.md)** | Common issues and solutions |
 
 ---

@@ -2,7 +2,7 @@
 
 > **Configured under** **Settings → Advanced → Multi-Instance Sync → Enable multi-instance sync**
 
-Share your watch progress across multiple Kodi devices. When you watch Episode 5 on one device, all other devices know to queue Episode 6.
+Share your watch progress across multiple Kodi devices. When you watch Episode 5 on one device, all other devices know to queue Episode 6. You can also share EasyTV's settings and your clones, so every device offers the same lists: see [Shared Settings](#shared-settings).
 
 ---
 
@@ -17,6 +17,7 @@ With multi-instance sync enabled, all your Kodi instances share a single databas
 - You have Kodi running on multiple devices (living room, bedroom, office)
 - You already use a shared MySQL/MariaDB video database for your Kodi library
 - You want your "next episode" to be consistent everywhere
+- You want the same EasyTV settings and clones on every device, set up once
 
 ### When You Don't Need This
 
