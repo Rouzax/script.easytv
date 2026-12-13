@@ -1,6 +1,6 @@
-# EasyTV
+![EasyTV: No scrolling. No deciding. Just watching.](docs/assets/banner.png)
 
-**No scrolling. No deciding. Just watching.**
+# EasyTV
 
 EasyTV transforms your Kodi library into a personal TV channel. It tracks the next episode for every TV show and lets you dive right in, or creates randomized playlists for lean-back viewing.
 
