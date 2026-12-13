@@ -67,8 +67,10 @@ jobs:
   # check syntax and types, not which standard-library calls exist. Compile
   # every shipped file and import every module under a real 3.8, with
   # Kodistubs standing in for Kodi. Advisory while it proves stable.
+  # actions/setup-python has no 3.8 build for Ubuntu 26.04 (ubuntu-latest),
+  # so this job stays on the newest image that still has one.
   python38:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     continue-on-error: true
 
     steps:
