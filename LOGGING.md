@@ -543,6 +543,7 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 | `settings_sync.check_error` | WARNING | A background check, or recording one of EasyTV's own setting rewrites, failed; logged once until it works again. Fields: `error`, sometimes `key` |
 | `settings_sync.check_recovered` | INFO | Background checks work again; for a clone, field `addon_id` |
 | `settings_sync.clone_paused` | INFO | A shared clone can't be synced now, also when an update or a disable starts during its run; its state is kept and it catches up once it can. Fields: `addon_id`, `reason` (`other_version`, `disabled` or `missing`) |
+| `settings_sync.clone_resumed` | INFO | A paused shared clone can be synced again, for example after its update; it catches up at this check. Fields: `addon_id`, `was` (the reason it was paused) |
 | `settings_sync.clone_error` | WARNING / DEBUG | One clone's sync failed; the other clones go on. WARNING once until it works again (fields `addon_id`, `error`); DEBUG when a clone's settings screen texts could not be refreshed (logger `'daemon'`) |
 | `settings_sync.settings_lost` | WARNING | An add-on that had joined lost its settings file (the marker `sync_joined` is gone on two checks in a row): it joins again and the shared values win. Field: `addon_id` for a clone |
 | `settings_sync.notify_error` | DEBUG | The notice about a clone's changed settings was not shown: the clone was disabled or removed meanwhile (logger `'daemon'`). Fields: `addon_id`, `error` |

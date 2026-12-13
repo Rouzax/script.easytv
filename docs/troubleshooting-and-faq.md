@@ -272,7 +272,7 @@ If you're using [multi-instance sync](multi-instance-sync.md), these are the mos
 
 **Solutions:**
 1. Open **Shared settings...** on both devices and check that the clone is listed and **On** on each of them. A clone made with a different name is a different clone. A clone made with an older EasyTV whose name ended in a dot, such as "Kids.", can't be shared and is not listed: remove it and make it again.
-2. If the clone shows **Update first**, select it there and choose **Update**, or open the clone and choose **Update**. If it shows **Disabled**, enable it under **Add-ons → My add-ons**.
+2. If the clone shows **Update first**, select it there and choose **Update**, or open the clone and choose **Update**. If it shows **Disabled**, enable it under **Add-ons → My add-ons**. Right after an EasyTV update, a clone can be on the old version for a minute or two until EasyTV updates it; in the [log](#log-file-locations) that shows as `settings_sync.clone_paused` with `reason=other_version`, followed by `settings_sync.clone_resumed` once it syncs again.
 3. Close the clone's settings screen: a change is sent after the screen closes.
 4. Check that the setting can be shared: see [Sharing a Clone's Settings](multi-instance-sync.md#sharing-a-clones-settings).
 

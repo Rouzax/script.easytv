@@ -61,6 +61,8 @@ Logging:
         - settings_sync.check_recovered (INFO): Background check works again
         - settings_sync.clone_paused (INFO): A shared clone cannot be synced now
           (``reason``: other_version, disabled, missing); state kept
+        - settings_sync.clone_resumed (INFO): A paused clone can be synced again
+          (``was``: the reason it was paused)
         - settings_sync.clone_error (WARNING): One clone's sync failed; the
           others go on (logged once until it works again)
         - settings_sync.settings_lost (WARNING): An add-on lost its settings,
@@ -486,7 +488,10 @@ class SharedSettings:
             if reason != READY:
                 self._pause(cid, reason, listed)
                 continue
-            self._clone_paused.pop(cid, None)
+            was = self._clone_paused.pop(cid, None)
+            if was is not None:
+                log.info("Shared clone resumed", event="settings_sync.clone_resumed",
+                         addon_id=cid, was=was)
             # A clone that joins first writes every setting on its own.
             self._heartbeat()
             target.box_id = self._box_id
