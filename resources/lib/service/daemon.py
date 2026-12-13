@@ -188,6 +188,7 @@ from resources.lib.data.streamdetails_cache import (
     get_episode_duration,
     get_shows_needing_streamdetails,
 )
+from resources.lib.service.clone_updater import CloneUpdater, make_clone_updater
 from resources.lib.service.episode_tracker import (
     PROP_DURATION,
     PROP_EP_RUNTIME,
@@ -353,6 +354,7 @@ class ServiceDaemon:
     # Per tick step: when its failure was last logged, and how many repeats
     # were suppressed since. Created on the first failure.
     _step_errors: Optional[Dict[str, Tuple[Optional[float], int]]] = None
+    _clone_updater: Optional[CloneUpdater] = None
 
     # Settings sync: present only while multi-instance sync is on.
     _shared_settings: Optional[SharedSettings] = None
@@ -543,6 +545,7 @@ class ServiceDaemon:
                 )
             )
         
+        self._clone_updater = self._make_clone_updater()
         self._log.info("Daemon loop started", event="service.loop_start")
         
         # Main loop
@@ -597,6 +600,7 @@ class ServiceDaemon:
             self._run_step("shared_db_sync", self._check_shared_db_sync)
             self._run_step("clone_sync", self._check_clone_sync)
             self._run_step("clone_edits", self._check_clone_edits)
+            self._run_step("clone_updates", self._tick_clone_updater)
             self._run_step("force_sync", self._process_force_sync)
             self._run_step("sync_pending", self._process_sync_pending_shows)
             self._run_step("regenerate_request", self._process_regenerate_request)
@@ -1456,6 +1460,14 @@ class ServiceDaemon:
         component.check_clones()
         self._apply_clone_changes()
         self._publish_sync_status()
+
+    def _make_clone_updater(self) -> CloneUpdater:
+        return make_clone_updater(str(self._addon.getAddonInfo('path')),
+                                  self._addon.getAddonInfo('version'))
+
+    def _tick_clone_updater(self) -> None:
+        if self._clone_updater is not None:
+            self._clone_updater.tick()
 
     def _check_clone_edits(self) -> None:
         """Send shared clones' edits every CLONE_WATCH_INTERVAL_TICKS."""

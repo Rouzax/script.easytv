@@ -120,3 +120,19 @@ def test_a_shuffle_signal_does_not_move_random_order_picks(daemon):
     daemon._process_events()
 
     daemon._episode_tracker.cache_next_episode.assert_not_called()
+
+
+def test_every_tick_gives_the_copy_updater_a_turn(daemon):
+    daemon._clone_updater = MagicMock()
+    daemon._process_events()
+    daemon._clone_updater.tick.assert_called_once()
+
+
+def test_the_daemon_builds_its_copy_updater_for_its_own_version():
+    from resources.lib.service import clone_updater
+    d = _make_daemon()
+    d._addon = MagicMock()
+    d._addon.getAddonInfo.return_value = "1.12.0"
+    updater = d._make_clone_updater()
+    assert isinstance(updater, clone_updater.CloneUpdater)
+    assert updater.version == "1.12.0"

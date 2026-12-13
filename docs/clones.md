@@ -104,13 +104,15 @@ These are architectural, not tuning issues: a clone runs the addon code but has 
 
 ## Updating Clones
 
-When you update EasyTV (install a new version), clones need to be updated too:
+When you update EasyTV (install a new version), EasyTV updates your clones by itself. About a minute after the new version starts, the background service updates every clone that is on another version, and a notification says how many it updated. You don't need to do anything.
 
-1. Launch a clone after updating the main addon
-2. EasyTV detects the version mismatch
-3. A dialog says "A new version of EasyTV is available. The clone needs to be updated before it can be used. Update now?"
-4. Click **Update**
-5. A progress dialog shows the update steps, and a message says when it is done
+It waits while anything is playing, and skips a clone that is open at that moment; both are tried again a couple of minutes later. A clone you disabled in Kodi is left alone. If an update fails, EasyTV doesn't try that clone again until Kodi restarts.
+
+A clone that is still on the old version, because it was open, failed to update, or you opened it before the service got to it, asks when you open it:
+
+1. A dialog says "A new version of EasyTV is available. The clone needs to be updated before it can be used. Update now?"
+2. Click **Update**
+3. A progress dialog shows the update steps, and a message says when it is done
 
 With [multi-instance sync](multi-instance-sync.md) on, you can also update a clone from **Settings → Advanced → Tools → Shared settings...**: an outdated clone shows **Update first**; select it and choose **Update**. Close the clone first if it is open: EasyTV doesn't update a clone while it is running, and says so.
 
