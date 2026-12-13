@@ -29,12 +29,12 @@
             </animation>
         </control>
 
-        <!-- Dialog Container: 720x240 centered -->
+        <!-- Dialog Container: 720x340 centered; the message has room for five lines -->
         <control type="group">
             <left>600</left>
-            <top>420</top>
+            <top>370</top>
             <width>720</width>
-            <height>240</height>
+            <height>340</height>
             <animation type="WindowOpen" reversible="false">
                 <effect type="fade" start="0" end="100" time="300" delay="100" />
                 <effect type="slide" start="0,-100" end="0" center="auto" tween="back" easing="out" time="600" delay="100" />
@@ -49,7 +49,7 @@
                 <left>-2</left>
                 <top>-2</top>
                 <width>724</width>
-                <height>244</height>
+                <height>344</height>
                 <texture border="12" colordiffuse="$INFO[Window(Home).Property(EasyTV.Accent)]">easytv/white_rounded.png</texture>
             </control>
 
@@ -58,7 +58,7 @@
                 <left>0</left>
                 <top>0</top>
                 <width>720</width>
-                <height>240</height>
+                <height>340</height>
                 <texture border="12">easytv/menu.png</texture>
                 <colordiffuse>ffffffff</colordiffuse>
             </control>
@@ -89,7 +89,7 @@
                 <left>30</left>
                 <top>82</top>
                 <width>660</width>
-                <height>70</height>
+                <height>170</height>
                 <align>center</align>
                 <aligny>center</aligny>
                 <textcolor>ffFFFFFF</textcolor>
@@ -101,7 +101,7 @@
             <!-- Button Row -->
             <control type="group">
                 <left>145</left>
-                <top>170</top>
+                <top>272</top>
                 <width>430</width>
                 <height>50</height>
 
