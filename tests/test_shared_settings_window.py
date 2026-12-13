@@ -598,7 +598,7 @@ def test_window_without_clones_is_unchanged(kodi):
     window = _window(kodi)
     window.onInit()
     items = window.getControl(win.LIST).addItems.call_args.args[0]
-    assert len(items) == len(ss.GROUPS)
+    assert len(items) == len(ss.GROUPS) + 1  # and the Settings heading
 
 
 def test_clones_are_listed_after_the_groups(kodi, monkeypatch):
@@ -607,9 +607,99 @@ def test_clones_are_listed_after_the_groups(kodi, monkeypatch):
     kodi.add_clone(KIDS, "Kids")
     window = _window(kodi)
     window.onInit()
-    names = [i.name for i in added[-(len(ss.GROUPS) + 1):]]
-    assert names[-1] == "Kids" and names[:-1] == [text(ss.GROUP_NAME_IDS[g]) for g in ss.GROUPS]
+    names = [i.name for i in added[-(len(ss.GROUPS) + 3):]]
+    assert names[-1] == "Kids"
+    assert names[1:-2] == [text(ss.GROUP_NAME_IDS[g]) for g in ss.GROUPS]
     assert added[-1].props["group"] == KIDS
+
+
+def test_a_part_starts_with_its_heading_row():
+    rows = model.headed(model.group_rows(["tracking"], [], ME, LABELS, text), "Settings")
+    assert (rows[0].name, rows[0].heading, rows[0].group) == ("Settings", "Settings", "")
+    assert [r.heading for r in rows[1:]] == [""] * len(ss.GROUPS)
+    assert model.headed([], "Settings") == []
+
+
+def test_each_part_of_the_list_has_a_heading(kodi, monkeypatch):
+    kodi.add_clone(KIDS, "Kids")
+    kodi.devices = [_device(DEN, "Den", "tracking", clones={KIDS: "Kids", NEWS: "News"})]
+    _, added = _listed(kodi, monkeypatch)
+    rows = added[-(len(ss.GROUPS) + 5):]
+    names = [i.name for i in rows]
+    first = text(ss.GROUP_NAME_IDS[next(iter(ss.GROUPS))])
+    assert names[:2] == [text(32945), first]
+    assert names[-4:] == [text(32946), "Kids", text(32947), "News"]
+    assert [i.props["heading"] for i in rows if i.props["heading"]] == [
+        text(32945), text(32946), text(32947)]
+
+
+def test_a_part_without_rows_has_no_heading(kodi, monkeypatch):
+    kodi.devices = []
+    _, added = _listed(kodi, monkeypatch)
+    rows = added[-(len(ss.GROUPS) + 1):]
+    assert [i.props["heading"] for i in rows if i.props["heading"]] == [text(32945)]
+
+
+# Settings heading, two groups, Copies heading, one clone.
+HEADINGS = [True, False, False, True, False]
+
+
+def test_moving_down_onto_a_heading_goes_to_the_row_below():
+    assert model.past_heading(HEADINGS, 3, up=False) == 4
+
+
+def test_moving_up_onto_a_heading_goes_to_the_row_above():
+    assert model.past_heading(HEADINGS, 3, up=True) == 2
+
+
+def test_moving_up_onto_the_top_heading_leaves_the_list():
+    assert model.past_heading(HEADINGS, 0, up=True) is None
+
+
+def test_a_row_that_is_no_heading_stays_selected():
+    assert model.past_heading(HEADINGS, 2, up=True) == 2
+
+
+def test_the_list_never_opens_on_a_heading():
+    assert model.past_heading(HEADINGS, 0, up=False) == 1
+
+
+def test_a_heading_cannot_be_selected_with_a_click(kodi):
+    window = _window(kodi)
+    window.onInit()
+    window.getControl(win.LIST).getSelectedItem.return_value.getProperty.return_value = ""
+    window.onClick(win.LIST)
+    assert kodi.shown == []
+
+
+def test_moving_onto_a_heading_skips_it(kodi, monkeypatch):
+    window = _window(kodi)
+    window.onInit()
+    rows = window.getControl(win.LIST)
+    rows.getSelectedPosition.return_value = 0
+    focus = []
+    window.setFocusId = focus.append
+    window.getFocusId = lambda: win.LIST
+    window.onAction(_action(win.ACTION_MOVE_UP))
+    assert focus == [win.CLOSE]
+    rows.selectItem.assert_called_with(1)
+
+
+def test_moving_up_under_a_heading_scrolls_the_heading_into_view(kodi):
+    window = _window(kodi)
+    window.onInit()
+    rows = window.getControl(win.LIST)
+    rows.getSelectedPosition.return_value = 1
+    rows.selectItem.reset_mock()
+    window.getFocusId = lambda: win.LIST
+    window.onAction(_action(win.ACTION_MOVE_UP))
+    assert [c.args for c in rows.selectItem.call_args_list] == [(0,), (1,)]
+
+
+def _action(action_id):
+    action = MagicMock()
+    action.getId.return_value = action_id
+    return action
 
 
 def _item(added, name):
@@ -745,7 +835,7 @@ def test_missing_clones_are_listed_last(kodi, monkeypatch):
     kodi.add_clone(KIDS, "Kids")
     kodi.devices = [_device(DEN, "Den", "tracking", clones={KIDS: "Kids", NEWS: "News"})]
     _, added = _listed(kodi, monkeypatch)
-    last = added[-2:]
+    last = [i for i in added[-3:] if not i.props["heading"]]
     assert [(i.name, i.props["state"]) for i in last] == [("Kids", "Off"), ("News", "Not installed")]
     assert last[1].props["others"] == "Also on: Den"
 
@@ -753,7 +843,7 @@ def test_missing_clones_are_listed_last(kodi, monkeypatch):
 def test_no_missing_clones_while_unreachable(kodi, monkeypatch):
     kodi.devices = None
     window, _ = _listed(kodi, monkeypatch)
-    assert len(window.getControl(win.LIST).addItems.call_args.args[0]) == len(ss.GROUPS)
+    assert len(window.getControl(win.LIST).addItems.call_args.args[0]) == len(ss.GROUPS) + 1
 
 
 def test_name_in_use_is_listed_without_install(kodi, monkeypatch):
@@ -773,7 +863,7 @@ def test_missing_clones_are_capped(kodi, monkeypatch):
     monkeypatch.setattr(win, "log", log)
     window, _ = _listed(kodi, monkeypatch)
     shown = window.getControl(win.LIST).addItems.call_args.args[0]
-    assert len(shown) == len(ss.GROUPS) + model.MAX_MISSING
+    assert len(shown) == len(ss.GROUPS) + model.MAX_MISSING + 2  # and two headings
     log.warning.assert_called_once()
     assert log.warning.call_args.kwargs["left_out"] == 3
 
@@ -818,8 +908,8 @@ def test_focus_stays_on_the_installed_clone(kodi, monkeypatch):
         return True
     monkeypatch.setattr(win, "install_clone", install)
     _select(window, NEWS, "News")
-    # Groups, then News installed, then Art still to install.
-    window.getControl(win.LIST).selectItem.assert_called_with(len(ss.GROUPS))
+    # Heading and groups, heading and News installed, heading and Art to install.
+    window.getControl(win.LIST).selectItem.assert_called_with(len(ss.GROUPS) + 2)
 
 
 def test_outdated_clone_offers_the_update_and_keeps_the_switch(kodi, monkeypatch):

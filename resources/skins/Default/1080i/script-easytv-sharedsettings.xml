@@ -106,7 +106,7 @@
                 <label>$INFO[Window.Property(EasyTV.Shared.Status)]</label>
             </control>
 
-            <!-- Groups (ID 100): all six fit without scrolling -->
+            <!-- Groups, then clones (ID 100), each part under a heading row -->
             <control type="list" id="100">
                 <left>30</left>
                 <top>160</top>
@@ -126,6 +126,7 @@
                         <width>1180</width>
                         <height>108</height>
                         <texture colordiffuse="0AFFFFFF">easytv/white.png</texture>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>20</left>
@@ -137,6 +138,7 @@
                         <textcolor>FFFFFFFF</textcolor>
                         <font>font13</font>
                         <label>$INFO[ListItem.Label]</label>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>840</left>
@@ -148,6 +150,7 @@
                         <textcolor>FFFFFFFF</textcolor>
                         <font>font13</font>
                         <label>$INFO[ListItem.Property(state)]</label>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>20</left>
@@ -159,6 +162,7 @@
                         <textcolor>FFCCCCCC</textcolor>
                         <font>font10</font>
                         <label>$INFO[ListItem.Property(settings)]</label>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>20</left>
@@ -170,6 +174,20 @@
                         <textcolor>FF999999</textcolor>
                         <font>font10</font>
                         <label>$INFO[ListItem.Property(others)]</label>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
+                    </control>
+                    <!-- A heading row shows only its heading, low in the row so the
+                         space above it parts the list -->
+                    <control type="label">
+                        <left>4</left>
+                        <top>56</top>
+                        <width>1176</width>
+                        <height>50</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
+                        <font>font13</font>
+                        <label>$INFO[ListItem.Property(heading)]</label>
                     </control>
                 </itemlayout>
                 <!-- Highlighted only while the list has focus, so a focused
@@ -181,6 +199,7 @@
                         <width>1180</width>
                         <height>108</height>
                         <texture colordiffuse="0AFFFFFF">easytv/white.png</texture>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="image">
                         <left>0</left>
@@ -188,7 +207,7 @@
                         <width>1180</width>
                         <height>108</height>
                         <texture colordiffuse="$INFO[Window(Home).Property(EasyTV.AccentBG)]">easytv/white.png</texture>
-                        <visible>Control.HasFocus(100)</visible>
+                        <visible>Control.HasFocus(100) + String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>20</left>
@@ -200,6 +219,7 @@
                         <textcolor>FFFFFFFF</textcolor>
                         <font>font13</font>
                         <label>$INFO[ListItem.Label]</label>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>840</left>
@@ -211,6 +231,7 @@
                         <textcolor>FFFFFFFF</textcolor>
                         <font>font13</font>
                         <label>$INFO[ListItem.Property(state)]</label>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>20</left>
@@ -223,6 +244,7 @@
                         <font>font10</font>
                         <label>$INFO[ListItem.Property(settings)]</label>
                         <scroll>true</scroll>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
                     </control>
                     <control type="label">
                         <left>20</left>
@@ -235,6 +257,20 @@
                         <font>font10</font>
                         <label>$INFO[ListItem.Property(others)]</label>
                         <scroll>true</scroll>
+                        <visible>String.IsEmpty(ListItem.Property(heading))</visible>
+                    </control>
+                    <!-- A heading row shows only its heading, low in the row so the
+                         space above it parts the list -->
+                    <control type="label">
+                        <left>4</left>
+                        <top>56</top>
+                        <width>1176</width>
+                        <height>50</height>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                        <textcolor>$INFO[Window(Home).Property(EasyTV.Accent)]</textcolor>
+                        <font>font13</font>
+                        <label>$INFO[ListItem.Property(heading)]</label>
                     </control>
                 </focusedlayout>
             </control>

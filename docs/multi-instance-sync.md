@@ -145,7 +145,9 @@ Two settings decide which episode is "next" for a show, so every device with syn
 
 Open **Settings → Advanced → Multi-Instance Sync → Shared settings...**. The button appears when sync is on.
 
-![The Shared settings window with the setting groups](assets/screenshots/dialog-shared-settings.png)
+![The Shared settings window: setting groups, then a copy under its heading](assets/screenshots/dialog-shared-settings.png)
+
+The window has up to three parts, each under its own heading: **Settings** holds the setting groups below, **EasyTV copies** the [clones](#sharing-a-clones-settings) on this device, and **Copies on other devices** the clones only your other devices have. A part with nothing in it is left out.
 
 Every group is off until you turn it on, and a setting is only shared between the devices that have its group on. So turn a group on **on every device that should match**.
 
@@ -197,7 +199,7 @@ If you made the same clone on several devices, for example a "Kids" clone, its s
 - The clone on each device, made with the same name. EasyTV names a clone's add-on after the name you give it, and that add-on name is how the devices recognise it as the same clone.
 - On each device, the clone on the same EasyTV version as the main add-on there. After you update EasyTV, update each clone: open it once and choose **Update**, or choose **Update** for it in **Shared settings...**.
 
-**Turning it on:** open **Shared settings...**. Your clones are listed below the groups, each with the other devices that share it. Select one to see what turning it on changes, the same as for a group, and choose **Turn on**. Do this on every device that should match. In the first minute after Kodi starts, the clone joins at EasyTV's first check of the shared settings, within about a minute, instead of at once.
+**Turning it on:** open **Shared settings...**. Your clones are listed under **EasyTV copies**, below the groups, each with the other devices that share it. Select one to see what turning it on changes, the same as for a group, and choose **Turn on**. Do this on every device that should match. In the first minute after Kodi starts, the clone joins at EasyTV's first check of the shared settings, within about a minute, instead of at once.
 
 - **Other devices already share the clone:** this clone takes their values, and a notification names the clone and how many settings changed.
 - **No other device shares it:** this clone's settings become the shared ones for every device that has a clone with the same name.
@@ -222,7 +224,7 @@ A clone has a single switch for all its settings; there are no groups. These clo
 
 ### Installing a Clone Another Device Shares
 
-**Shared settings...** also lists the clones your other devices share that this device doesn't have, as **Not installed**, after your own clones and in name order. Select one to see the settings it comes with and its add-on id, then choose **Install**. You don't need to restart Kodi.
+**Shared settings...** also lists the clones your other devices share that this device doesn't have, as **Not installed**, under **Copies on other devices**, after your own clones and in name order. Select one to see the settings it comes with and its add-on id, then choose **Install**. You don't need to restart Kodi.
 
 **What happens:** EasyTV builds the clone from the EasyTV installed on this device, adds it to Kodi as a program add-on, gives it the shared settings, and turns sharing on for it. From then on, a change on one device reaches the others, as for any shared clone. A message says when it is done and what is still left for you to do.
 

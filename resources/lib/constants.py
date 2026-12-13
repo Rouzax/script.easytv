@@ -412,6 +412,8 @@ MOVIE_CANDIDATE_PREFIX = 'm'
 # =============================================================================
 ACTION_MOVE_UP = 3
 ACTION_MOVE_DOWN = 4
+ACTION_PAGE_UP = 5
+ACTION_PAGE_DOWN = 6
 ACTION_PREVIOUS_MENU = 10
 ACTION_NAV_BACK = 92
 ACTION_CONTEXT_MENU = 117
