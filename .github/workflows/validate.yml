@@ -62,3 +62,45 @@ jobs:
 
       - name: Tests
         run: python3 -m pytest tests/ -v --cov=resources/lib --cov-report=term
+
+  # The official Kodi 21 Windows build runs Python 3.8, and ruff and pyright
+  # check syntax and types, not which standard-library calls exist. Compile
+  # every shipped file and import every module under a real 3.8, with
+  # Kodistubs standing in for Kodi. Advisory while it proves stable.
+  python38:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.8
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.8"
+
+      - name: Install Kodistubs
+        run: pip install "$(grep -i '^kodistubs==' requirements-dev.txt)"
+
+      - name: Compile shipped files
+        run: |
+          git ls-files '*.py' | grep -v -E '^(tests|docs)/' | xargs python3 -m py_compile
+
+      - name: Import every module
+        run: |
+          python3 - <<'PY'
+          import importlib
+          import pkgutil
+
+          import resources.lib as lib
+
+          failed = []
+          for module in pkgutil.walk_packages(lib.__path__, "resources.lib."):
+              try:
+                  importlib.import_module(module.name)
+              except Exception as exc:
+                  failed.append(f"{module.name}: {type(exc).__name__}: {exc}")
+          print("\n".join(failed) or "all modules import")
+          raise SystemExit(1 if failed else 0)
+          PY

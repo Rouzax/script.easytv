@@ -88,7 +88,7 @@ The label list lives in [.github/sync-labels.sh](.github/sync-labels.sh). Change
 
 ## Code Style
 
-- Python 3.11+ compatible (Kodi 21 minimum)
+- Python 3.8 compatible: official Kodi 21 for Windows ships Python 3.8, other Kodi 21 builds ship 3.11
 - Type hints where practical
 - Clear, descriptive naming
 - Follow existing patterns in the codebase
@@ -206,7 +206,7 @@ ruff check
 # Static analysis
 pyflakes $(find . -name "*.py" -not -path "*/__pycache__/*")
 
-# Type checking (Python 3.11 target)
+# Type checking (Python 3.8 target)
 pyright
 
 # Dead-code detection
