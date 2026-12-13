@@ -13,7 +13,7 @@ it by hand under Settings > General > Social preview).
 
 All three show the same picture: a wall of show posters running off to the
 right, dimmed, with a few lit up in amber and tagged with the episode EasyTV
-would play next, beside the icon and the tagline. The fanart dims the wall
+would play next, beside the name EASYTV written large and the tagline. The fanart dims the wall
 further than the banner, because Kodi draws the add-on's details over it.
 
 Inputs that are not in the repository:
@@ -52,10 +52,10 @@ TAGLINE = ("NO SCROLLING.", "NO DECIDING.", "JUST WATCHING.")
 SUBLINE = "THE NEXT EPISODE OF EVERY SHOW, READY TO PLAY"
 
 # The tags name what EasyTV picks: the next episode, a premiere, a new season.
-FANART_PICKS = {(6, 1): "S02E05", (9, 3): "S01E01", (12, 0): "S04E03",
+FANART_PICKS = {(6, 1): "S02E05", (9, 3): "S01E01", (10, 1): "S04E03",
                 (11, 2): "NEW SEASON", (8, 4): "S03E08"}
 SOCIAL_PICKS = {(5, 1): "S02E05", (8, 2): "NEW SEASON", (7, 3): "S01E01"}
-WIDE_PICKS = {(9, 1): "S02E05", (11, 2): "S01E01", (14, 1): "S04E03", (16, 2): "NEW SEASON"}
+WIDE_PICKS = {(9, 1): "S02E05", (11, 2): "S01E01", (13, 1): "S04E03", (15, 2): "NEW SEASON"}
 
 
 class Fonts:
@@ -150,48 +150,46 @@ def _scene(size: tuple[int, int], wall: Image.Image, quad: list[tuple[float, flo
     return Image.composite(scene, plain, edges.filter(ImageFilter.GaussianBlur(h / 12)))
 
 
-def _icon(canvas: Image.Image, size: int, x: int, y: int) -> None:
-    """Lighten keeps the icon's glow and drops its black background into the canvas."""
-    icon = Image.open(os.path.join(ROOT, "icon.png")).convert("RGB")
-    icon = icon.resize((size, size), Image.Resampling.LANCZOS)
-    canvas.paste(ImageChops.lighter(canvas.crop((x, y, x + size, y + size)), icon), (x, y))
-
-
-def _stacked(canvas: Image.Image, fonts: Fonts, x: int, y: int, size: int, icon: int) -> None:
-    """Icon above the tagline, one phrase per line: the fanart and social preview."""
-    draw = ImageDraw.Draw(canvas)
-    _icon(canvas, icon, x - int(icon * 0.1), y)
-    y += int(icon * 0.95)
+def _wordmark(draw: ImageDraw.ImageDraw, fonts: Fonts, x: int, y: int, size: int) -> int:
+    """EASYTV in the icon's display font, TV in amber; returns its height."""
     font = fonts.big(size)
-    for i, line in enumerate(TAGLINE):
-        draw.text((x, y), line, font=font, fill=AMBER if i == len(TAGLINE) - 1 else WHITE, anchor="lt")
-        y += int(size * (0.92 if i < len(TAGLINE) - 1 else 1.08))
-    draw.text((x + 2, y), SUBLINE, font=fonts.small(int(size * 0.3)), fill=GREY, anchor="lt")
+    draw.text((x, y), "EASY", font=font, fill=WHITE, anchor="lt")
+    draw.text((x + int(font.getlength("EASY")), y), "TV", font=font, fill=AMBER, anchor="lt")
+    return int(draw.textbbox((x, y), "EASYTV", font=font, anchor="lt")[3]) - y
+
+
+def _text_block(canvas: Image.Image, fonts: Fonts, x: int, y: int, name: int,
+                lines: tuple[str, ...], size: int, subline: int) -> None:
+    """The name large, the tagline below it in as many lines as given, and
+    the sub line in grey when subline is not 0."""
+    draw = ImageDraw.Draw(canvas)
+    y += _wordmark(draw, fonts, x, y, name) + int(name * 0.22)
+    font = fonts.big(size)
+    for line in lines:
+        draw.text((x + 2, y), line, font=font, fill=WHITE, anchor="lt")
+        y += int(size * 0.98)
+    if subline:
+        draw.text((x + 4, y + int(size * 0.2)), SUBLINE, font=fonts.small(subline), fill=GREY, anchor="lt")
 
 
 def fanart(posters: list[str], fonts: Fonts) -> None:
     wall = _wall(posters, fonts, 16, 6, 150, FANART_PICKS, dim=0.25)
     canvas = _scene((1920, 1080), wall, [(0.30, 0.02), (1.15, -0.22), (1.15, 1.22), (0.30, 0.98)], (0.24, 0.38))
-    _stacked(canvas, fonts, 120, 150, 150, 220)
+    _text_block(canvas, fonts, 120, 300, 250, (" ".join(TAGLINE[:2]), TAGLINE[2]), 86, 34)
     canvas.save(os.path.join(ROOT, "fanart.jpg"), "JPEG", quality=88, optimize=True)
 
 
 def social_preview(posters: list[str], fonts: Fonts) -> None:
     wall = _wall(posters, fonts, 14, 5, 110, SOCIAL_PICKS, dim=0.26)
     canvas = _scene((1280, 640), wall, [(0.36, 0.0), (1.18, -0.25), (1.18, 1.25), (0.36, 1.0)], (0.36, 0.30))
-    _stacked(canvas, fonts, 70, 70, 100, 150)
+    _text_block(canvas, fonts, 70, 175, 170, (" ".join(TAGLINE[:2]), TAGLINE[2]), 60, 0)
     canvas.save(os.path.join(ASSETS, "social-preview.png"), optimize=True)
 
 
 def banner(posters: list[str], fonts: Fonts) -> None:
     wall = _wall(posters, fonts, 18, 4, 92, WIDE_PICKS, dim=0.32)
     canvas = _scene((1600, 400), wall, [(0.50, -0.05), (1.10, -0.42), (1.10, 1.42), (0.50, 1.05)], (0.50, 0.22))
-    draw = ImageDraw.Draw(canvas)
-    _icon(canvas, 230, 40, 85)
-    font = fonts.big(86)
-    draw.text((290, 92), " ".join(TAGLINE[:2]), font=font, fill=WHITE)
-    draw.text((290, 180), TAGLINE[2], font=font, fill=AMBER)
-    draw.text((293, 282), SUBLINE, font=fonts.small(28), fill=GREY)
+    _text_block(canvas, fonts, 70, 106, 150, (" ".join(TAGLINE),), 54, 0)
     canvas.save(os.path.join(ASSETS, "banner.png"), optimize=True)
 
 
