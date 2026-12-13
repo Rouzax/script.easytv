@@ -2125,3 +2125,7 @@ msgstr ""
 msgctxt "#32943"
 msgid "Updating clone..."
 msgstr ""
+
+msgctxt "#32944"
+msgid "That name has an unclosed bracket, which Kodi can't start reliably. Please try another."
+msgstr ""

@@ -21,7 +21,7 @@ Create multiple EasyTV instances with completely independent settings. Each clon
 
 1. Go to **Settings → Advanced → Tools**
 2. Click **Create EasyTV copy...** The settings screen closes while the copy is made, and opens again when it is done.
-3. Enter a name for the clone (e.g., "Kids TV", "Comedies")
+3. Enter a name for the clone (e.g., "Kids TV", "Comedies"). A name with an opening bracket that is never closed, such as "Kids (TV", is refused, because Kodi can't reliably start an add-on with such a name; "Kids (TV)" is fine.
 4. A progress dialog shows the creation steps
 5. With [multi-instance sync](multi-instance-sync.md) on, EasyTV asks whether to share the new clone with your other devices (see [Sharing a Clone's Settings](multi-instance-sync.md#sharing-a-clones-settings)). Without it, there is no question.
 6. A message says the clone is ready to use. You don't need to restart Kodi. Its settings screen shows the names of its settings after the next Kodi start; until then some labels may be missing.

@@ -137,7 +137,7 @@ Events follow the pattern: `domain.action`
 | `playback` | Video playback      | `playback.start`, `playback.fallback`                |
 | `playlist` | Playlist operations | `playlist.create`, `playlist.start`, `playlist.fail` |
 | `next`     | Next episode logic  | `next.pick`, `next.fallback`                         |
-| `clone`    | Clone operations    | `clone.create`, `clone.fail`, `clone.update`, `clone.update_fail`, `clone.build_fail`, `clone.register_fail`, `clone.icon_fail`, `clone.adopt`, `clone.install`, `clone.install_fail` |
+| `clone`    | Clone operations    | `clone.create`, `clone.fail`, `clone.update`, `clone.update_fail`, `clone.build_fail`, `clone.register_fail`, `clone.icon_fail`, `clone.adopt`, `clone.install`, `clone.install_fail`, `clone.name_unsafe` |
 | `export`   | Episode export      | `export.start`, `export.complete`, `export.fail`     |
 | `ui`       | User interface      | `ui.open`, `ui.select`, `ui.surprise`, `ui.fallback` |
 | `selector` | Show selector, guided-question genre preset picker | `selector.save`, `selector.crash`, `selector.genres_open`, `selector.genres_save` |
@@ -524,6 +524,7 @@ Settings kept the same on every box (random-order shows, positioned specials). T
 | `settings_sync.end_read_fail` | DEBUG | After a Shared settings window read, its transaction could not be ended, usually because the connection had already broken (logger `'shareddb'`). Field: `error` (exception type) |
 | `settings_sync.start` | INFO | Startup reconcile finished before the first library scan. Fields: `applied` (settings changed), `rev` |
 | `settings_sync.start_failed` | WARNING | The shared settings could not be read at start; local values are used, and random-order picks from startup refreshes and library scans are not written to the shared database until the first successful check. Field: `error` |
+| `settings_sync.caught_up` | INFO | The first check that could read the shared settings after a `settings_sync.start_failed` start; from here on random-order picks are written to the shared database again. Field: `rev` |
 | `settings_sync.create_error` | ERROR | Settings sync could not be set up (logger `'daemon'`); the service runs without it. Stack trace included |
 | `settings_sync.join` | INFO | This box joined a group of shared settings. Fields: `group`, `changed` (old and new value per setting the join changed, or none) |
 | `settings_sync.leave` | INFO | A group was switched off; its values stay, and are no longer sent or received. Field: `group` |

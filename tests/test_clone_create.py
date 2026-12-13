@@ -257,6 +257,25 @@ def test_main_returns_instead_of_exiting(kodi):
     assert kodi.questions and not os.path.exists(kodi.clone)
 
 
+def test_name_with_an_unclosed_bracket_is_refused(kodi):
+    # Kodi's RunScript would merge every later argument into the id, so
+    # the clone could never update itself.
+    kodi.typed_name = 'Kids (TV'
+    kodi.make()
+    assert kodi.messages == ['#32944']
+    assert not any(kodi.addons.glob('script.easytv.kids_*'))
+
+
+def test_name_with_closed_brackets_is_made(kodi):
+    kodi.typed_name = 'Kids (TV)'
+    kodi.properties['EasyTV.Sync.State'] = ''
+    kodi.clone = kodi.addons / 'script.easytv.kids_(tv)'
+    kodi.clone_id = 'script.easytv.kids_(tv)'
+    kodi.make()
+    assert kodi.messages == ['#32920']
+    assert kodi.clone.is_dir()
+
+
 def test_name_in_use_does_not_open_the_settings(kodi):
     kodi.clone.mkdir()
     kodi.make()

@@ -51,7 +51,7 @@ from resources.lib.data.clone_builder import (
     register_clone,
 )
 from resources.lib.data.clone_choices import CHOICE_KEYS
-from resources.lib.data.clones import clone_id_for
+from resources.lib.data.clones import clone_id_for, runscript_safe
 from resources.lib.data.settings_sync import CLONE_KEYS, is_clone_id
 from resources.lib.data.shared_db import Device
 from resources.lib.data.shared_settings_view import read_clone_share
@@ -117,6 +117,13 @@ def Main() -> None:
     if os.path.isdir(new_path):
         log.warning("Clone name already in use", event="clone.duplicate", name=san_name)
         dialog.ok('EasyTV', lang(32145))
+        return
+    # Kodi's RunScript merges every later argument into such an id, so the
+    # clone could not run its own update.
+    if not runscript_safe(san_name):
+        log.warning("Clone name has an unclosed bracket", event="clone.name_unsafe",
+                    name=san_name)
+        dialog.ok('EasyTV', lang(32944))
         return
 
     sync_state = xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(PROP_SYNC_STATE)

@@ -585,6 +585,8 @@ class SharedSettings:
         """
         if new_look:
             self._main.new_look()
+        # A stale state is replaced by the sync below, flag and all.
+        catching_up = self._main.state.unreconciled
         self._connect()
         if not self._identity_checked or time.monotonic() - self._last_seen > _SEEN_INTERVAL_S:
             self._check_identity()
@@ -602,6 +604,9 @@ class SharedSettings:
         if self._listed_groups != joined:
             self._db.set_box_groups(self._box_id, [g for g in GROUPS if g in joined])
             self._listed_groups = set(joined)
+        if catching_up:
+            log.info("Shared settings caught up after a start without them",
+                     event="settings_sync.caught_up", rev=rev)
         self._main.state.unreconciled = False
         self._reconciled = True
         self._reachable = True

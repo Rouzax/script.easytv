@@ -108,6 +108,8 @@ class FakeKodi:
             def clearProperty(self, key):
                 kodi.properties.pop(key, None)
 
+        kodi.typed_name = 'Kids'
+
         class Keyboard:
             def __init__(self, *args):
                 pass
@@ -119,7 +121,7 @@ class FakeKodi:
                 return True
 
             def getText(self):
-                return 'Kids'
+                return kodi.typed_name
 
         monkeypatch.setattr(xbmcvfs, 'translatePath', translate)
         monkeypatch.setattr(xbmcaddon, 'Addon', Addon)
