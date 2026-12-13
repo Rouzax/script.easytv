@@ -2129,3 +2129,15 @@ msgstr ""
 msgctxt "#32944"
 msgid "That name has an unclosed bracket, which Kodi can't start reliably. Please try another."
 msgstr ""
+
+msgctxt "#32945"
+msgid "Settings"
+msgstr ""
+
+msgctxt "#32946"
+msgid "EasyTV copies"
+msgstr ""
+
+msgctxt "#32947"
+msgid "Copies on other devices"
+msgstr ""

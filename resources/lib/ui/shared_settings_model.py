@@ -67,6 +67,7 @@ class GroupRow:
     state: str
     settings: str
     others: str
+    heading: str = ''         # set on the row that heads a part of the list
 
 
 @dataclass(frozen=True)
@@ -128,6 +129,24 @@ def group_rows(active: Sequence[str], devices: Optional[Sequence[Device]], this_
         rows.append(GroupRow(group, text(GROUP_NAME_IDS[group]), text(state), line,
                              _others(group, devices, this_box, text)))
     return rows
+
+
+def headed(rows: List[GroupRow], heading: str) -> List[GroupRow]:
+    """``rows`` under a heading row; a part without rows gets none."""
+    return [GroupRow('', heading, '', '', '', heading)] + rows if rows else []
+
+
+def past_heading(headings: Sequence[bool], position: int, up: bool) -> Optional[int]:
+    """
+    The row to select instead of a heading: the next one in the direction
+    of travel. None when moving up onto the top heading, which leaves the
+    list the way moving up from its top row does.
+    """
+    if not headings[position]:
+        return position
+    if up and position == 0:
+        return None
+    return position - 1 if up else position + 1
 
 
 def _not_ready(reason: str) -> Tuple[int, int]:

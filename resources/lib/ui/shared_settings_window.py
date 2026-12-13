@@ -37,7 +37,11 @@ import xbmcgui
 
 from resources.lib import ui
 from resources.lib.constants import (
+    ACTION_MOVE_DOWN,
+    ACTION_MOVE_UP,
     ACTION_NAV_BACK,
+    ACTION_PAGE_DOWN,
+    ACTION_PAGE_UP,
     ACTION_PREVIOUS_MENU,
     DEFAULT_ADDON_ID,
     KODI_HOME_WINDOW_ID,
@@ -88,9 +92,11 @@ from resources.lib.ui.shared_settings_model import (
     clone_change,
     clone_rows,
     group_rows,
+    headed,
     install_change,
     missing_clones,
     missing_rows,
+    past_heading,
     shared_elsewhere,
     status_line,
 )
@@ -104,6 +110,8 @@ _CHANGE_XML = "script-easytv-groupchange.xml"
 LIST = 100
 ACTION = 10
 CLOSE = 11
+_MOVES_UP = (ACTION_MOVE_UP, ACTION_PAGE_UP)
+_MOVES = _MOVES_UP + (ACTION_MOVE_DOWN, ACTION_PAGE_DOWN)
 # Kodi's own words, already translated into every Kodi language.
 _KODI_CLOSE = 15067
 _KODI_CANCEL = 222
@@ -253,6 +261,7 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
     # them whose folder holds something else.
     _missing: Dict[str, str] = {}
     _in_use: Set[str] = set()
+    _headings: List[bool] = []
     _filled = False
     _reachable = True
     _switching = False
@@ -317,9 +326,11 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
         this_box = _home().getProperty(PROP_SYNC_BOX)
         clones = installed_clones()
         version = _main_version() if clones else ''
-        rows = group_rows(active_groups(addon), devices, this_box, self.labels, lang)
-        rows += clone_rows(clones, {c.addon_id: availability(c.addon_id, version) for c in clones},
-                           shared_clone_ids(addon), devices, this_box, lang)
+        rows = headed(group_rows(active_groups(addon), devices, this_box, self.labels, lang),
+                      lang(32945))
+        rows += headed(clone_rows(clones, {c.addon_id: availability(c.addon_id, version)
+                                           for c in clones},
+                                  shared_clone_ids(addon), devices, this_box, lang), lang(32946))
         self._listed_clones = [c.addon_id for c in clones]
         self._missing, self._in_use = {}, set()
         if devices is not None:
@@ -330,9 +341,12 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
                             listed=len(missing), left_out=left_out)
             self._missing = missing
             self._in_use = {addon_id for addon_id in missing if folder_state(addon_id) == TAKEN}
-            rows += missing_rows(missing, self._in_use, devices, this_box, lang)
+            rows += headed(missing_rows(missing, self._in_use, devices, this_box, lang),
+                           lang(32947))
         if focus:
             position = next((n for n, row in enumerate(rows) if row.group == focus), position)
+        self._headings = [bool(row.heading) for row in rows]
+        position = past_heading(self._headings, min(position, len(rows) - 1), up=False) or 0
         items = []
         for row in rows:
             item = xbmcgui.ListItem(row.name)
@@ -340,6 +354,7 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
             item.setProperty('state', row.state)
             item.setProperty('settings', row.settings)
             item.setProperty('others', row.others)
+            item.setProperty('heading', row.heading)
             items.append(item)
         control = cast(xbmcgui.ControlList, self.getControl(LIST))
         control.reset()
@@ -357,6 +372,8 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
     def _change_selected(self) -> None:
         item = cast(xbmcgui.ControlList, self.getControl(LIST)).getSelectedItem()
         name = item.getProperty('group')
+        if not name:
+            return  # a heading
         if name in self._missing:
             self._install(name, self._missing[name])
             return
@@ -395,6 +412,26 @@ class SharedSettingsWindow(xbmcgui.WindowXMLDialog):
     def onAction(self, action: xbmcgui.Action) -> None:
         if action.getId() in (ACTION_PREVIOUS_MENU, ACTION_NAV_BACK):
             self.close()
+        elif action.getId() in _MOVES and self.getFocusId() == LIST:
+            self._step_past_heading(up=action.getId() in _MOVES_UP)
+
+    def _step_past_heading(self, up: bool) -> None:
+        # Kodi has moved the list before this runs, so a heading is
+        # selected only for as long as it takes to step past it.
+        rows = cast(xbmcgui.ControlList, self.getControl(LIST))
+        position = rows.getSelectedPosition()
+        if not 0 <= position < len(self._headings):
+            return
+        target = past_heading(self._headings, position, up)
+        if target is None:
+            rows.selectItem(position + 1)
+            self.setFocusId(CLOSE)
+        elif target != position:
+            rows.selectItem(target)
+        elif up and position and self._headings[position - 1]:
+            # Selecting the heading for a moment scrolls it into view.
+            rows.selectItem(position - 1)
+            rows.selectItem(position)
 
 
 def _follow_status(window: SharedSettingsWindow, closed: threading.Event) -> None:
