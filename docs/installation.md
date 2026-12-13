@@ -36,7 +36,7 @@ Future EasyTV updates arrive automatically through Kodi's add-on update cycle.
 
 ### From GitHub (for the latest version, including pre-releases)
 
-Use this if you want a release that hasn't reached the Kodi repository yet, or you want to test a pre-release build.
+Use this to test a pre-release build (alpha or beta), or if you'd rather install each release by hand.
 
 1. **Download the latest release**
    - Go to [Releases](https://github.com/Rouzax/script.easytv/releases)
