@@ -96,6 +96,17 @@ def test_availability_of_each_state(tmp_path, version, works, expected):
         assert clones.availability('script.easytv.kids', '1.12.0') == expected
 
 
+def test_a_clone_being_updated_counts_as_another_version_without_asking_kodi(tmp_path):
+    _addon(str(tmp_path), 'script.easytv.kids', version='1.12.0')
+    addon = MagicMock(side_effect=RuntimeError('Kodi logs an error for this'))
+    home = MagicMock()
+    home.getProperty.side_effect = lambda key: '1' if key == 'EasyTV.CloneUpdating.script.easytv.kids' else ''
+    with patch.object(clones, '_addons_dir', return_value=str(tmp_path)), \
+            patch('xbmcaddon.Addon', addon), patch('xbmcgui.Window', return_value=home):
+        assert clones.availability('script.easytv.kids', '1.12.0') == clones.OTHER_VERSION
+    addon.assert_not_called()
+
+
 def test_availability_of_a_missing_clone(tmp_path):
     with patch.object(clones, '_addons_dir', return_value=str(tmp_path)):
         assert clones.availability('script.easytv.kids', '1.12.0') == clones.MISSING

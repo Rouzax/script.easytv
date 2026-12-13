@@ -14,6 +14,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
+from resources.lib.constants import PROP_CLONE_UPDATING_PREFIX
 from resources.lib.data import clone_builder as cb
 from resources.lib.data import clones
 
@@ -381,3 +382,27 @@ def test_name_must_belong_to_the_id():
     assert len(stored) == 64
     assert clones.shown_name(long_id, stored) == stored
     assert clones.shown_name('script.easytv.news', stored) == 'News'
+
+
+# --- the update mark -----------------------------------------------------------
+
+def test_a_clone_is_marked_for_the_whole_update(kodi):
+    kodi.build()
+    marks = []
+
+    def scan():
+        marks.append(kodi.properties.get(PROP_CLONE_UPDATING_PREFIX + KIDS))
+        kodi.known[KIDS] = ('1.12.0', False)
+    kodi.on_scan = scan
+    cb.update_clone(str(kodi.source), kodi.target(), KIDS, '1.12.0')
+    assert marks == ['1']
+    assert PROP_CLONE_UPDATING_PREFIX + KIDS not in kodi.properties
+
+
+def test_the_update_mark_is_cleared_when_the_update_fails(kodi, monkeypatch):
+    def broken(*_args, **_kwargs):
+        raise cb.CloneBuildError('disk full')
+    monkeypatch.setattr(cb, 'build_clone', broken)
+    with pytest.raises(cb.CloneBuildError):
+        cb.update_clone(str(kodi.source), kodi.target(), KIDS, '1.12.0')
+    assert PROP_CLONE_UPDATING_PREFIX + KIDS not in kodi.properties
