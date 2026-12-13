@@ -540,6 +540,8 @@ PROP_CLONE_RUNNING_PREFIX = "EasyTV.Running."
 # + clone id: held while that clone is being built, so a second build
 # of the same id is refused instead of copying over it.
 PROP_CLONE_BUILD_PREFIX = "EasyTV.CloneBuild."
+# Set for the whole of a clone update, Kodi's re-registering included.
+PROP_CLONE_UPDATING_PREFIX = "EasyTV.CloneUpdating."
 # + clone id: the version an update just installed, so the clone's next
 # start does not ask for the same update again.
 PROP_UPDATE_COMPLETE_PREFIX = "EasyTV.UpdateComplete."

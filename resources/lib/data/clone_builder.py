@@ -41,6 +41,7 @@ from resources.lib.constants import (
     ADDON_ENABLE_DELAY_MS,
     KODI_HOME_WINDOW_ID,
     PROP_CLONE_BUILD_PREFIX,
+    PROP_CLONE_UPDATING_PREFIX,
     PROP_UPDATE_COMPLETE_PREFIX,
 )
 from resources.lib.utils import (
@@ -329,14 +330,22 @@ def update_clone(source: str, target: str, addon_id: str, version: str,
     """
     name = clone_name(target, addon_id) or fallback_name or addon_id
     choice = _icon_choice(addon_id)
-    build_clone(source, target, addon_id, name, version, progress)
-    register_clone(addon_id, version)
-    progress(92)
+    # While Kodi re-registers the clone it does not know the id, and asking
+    # for it then logs an error: the service's sync check reads this mark
+    # and leaves the clone alone instead.
+    mark = PROP_CLONE_UPDATING_PREFIX + addon_id
+    _home().setProperty(mark, '1')
     try:
-        set_clone_icon(target, addon_id, choice)
-    except OSError as error:
-        log.warning("Clone icon not set", event="clone.icon_fail", addon_id=addon_id,
-                    error=type(error).__name__)
+        build_clone(source, target, addon_id, name, version, progress)
+        register_clone(addon_id, version)
+        progress(92)
+        try:
+            set_clone_icon(target, addon_id, choice)
+        except OSError as error:
+            log.warning("Clone icon not set", event="clone.icon_fail", addon_id=addon_id,
+                        error=type(error).__name__)
+    finally:
+        _home().clearProperty(mark)
     # Kodi may still report the old version for a while; the clone skips
     # its version check while this flag names the version it was updated to.
     _home().setProperty(PROP_UPDATE_COMPLETE_PREFIX + addon_id, version)

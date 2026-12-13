@@ -26,8 +26,10 @@ import xml.etree.ElementTree as ET
 from typing import Collection, List, NamedTuple, Optional
 
 import xbmcaddon
+import xbmcgui
 import xbmcvfs
 
+from resources.lib.constants import KODI_HOME_WINDOW_ID, PROP_CLONE_UPDATING_PREFIX
 from resources.lib.data.settings_sync import (
     MAX_ADDON_ID_CHARS,
     SETTING_SHARED_CLONES,
@@ -194,8 +196,12 @@ def availability(addon_id: str, version: str) -> str:
     Whether a clone can be synced: READY, OTHER_VERSION, DISABLED or MISSING.
 
     DISABLED wins over OTHER_VERSION: enabling it is the first thing to do.
+    A clone in the middle of an update is OTHER_VERSION, without asking
+    Kodi, which logs an error for an id it is re-registering.
     """
     try:
+        if xbmcgui.Window(KODI_HOME_WINDOW_ID).getProperty(PROP_CLONE_UPDATING_PREFIX + addon_id):
+            return OTHER_VERSION
         clone = read_clone(addon_id)
         if clone is None:
             return MISSING
