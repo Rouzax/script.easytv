@@ -68,11 +68,10 @@ For detailed setup, see the [Multi-Instance Sync](https://rouzax.github.io/scrip
 
 ## Installation
 
-Three ways to install. Pick whichever fits how you want updates delivered:
+Two ways to install. Pick whichever fits how you want updates delivered:
 
 - **[Rouzax Repository](https://github.com/Rouzax/repository.rouzax/releases)** *(recommended)*: install the repository zip once; Kodi auto-updates EasyTV (and the other Rouzax addons) on every stable release.
-- **Official Kodi Add-on Repository**: pre-enabled in every Kodi install. **Settings → Add-ons → Install from repository → Kodi Add-on repository → Program add-ons → EasyTV**. Versions can lag while a release goes through Kodi review.
-- **[GitHub releases](https://github.com/Rouzax/script.easytv/releases)** (latest, manual): download the `script.easytv-vX.Y.Z.zip`, then **Settings → Add-ons → Install from zip file**. Use this for pre-releases (alpha/beta) or to grab a release before it reaches the repositories.
+- **[GitHub releases](https://github.com/Rouzax/script.easytv/releases)** (latest, manual): download the `script.easytv-vX.Y.Z.zip`, then **Settings → Add-ons → Install from zip file**. Use this for pre-releases (alpha/beta).
 
 After install, wait for the "Database analysis complete" notification, then launch EasyTV from **Add-ons → Program add-ons**.
 
