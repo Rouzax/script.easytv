@@ -2141,3 +2141,11 @@ msgstr ""
 msgctxt "#32947"
 msgid "Copies on other devices"
 msgstr ""
+
+msgctxt "#32948"
+msgid "EasyTV copy updated to this version"
+msgstr ""
+
+msgctxt "#32949"
+msgid "%d EasyTV copies updated to this version"
+msgstr ""
